@@ -1,0 +1,95 @@
+# Bulbasaur: quick search for Windows
+
+Press **Alt+Space**, type, press **Enter**. Bulbasaur finds apps and files anywhere on `C:\`. Files you actually open (documents, images, media, apps) rank above system files like `.dll`.
+
+It's a single ~1 MB executable with no runtime to install. It uses 0% CPU while idle and about 30–35 MB of RAM for an index of roughly 575,000 files.
+
+## Install
+
+```powershell
+cargo build --release
+target\release\bulbasaur.exe --install
+```
+
+`--install` asks for admin rights once. It registers a sign-in task that starts Bulbasaur with admin rights, so you never see a UAC prompt again. Admin rights are needed to read the NTFS Master File Table: indexing all of C:\ takes ~1–5 s instead of minutes, and live updates come from the change journal.
+
+Programs and files you open from Bulbasaur are launched **through Explorer as your normal user**, not as admin.
+
+To remove it: `bulbasaur.exe --uninstall`. Settings stay in `%LOCALAPPDATA%\Bulbasaur`.
+
+Without `--install` it still works if you just run the exe. It then walks the disk instead, which takes a few seconds and refreshes every 30 minutes. Its tray tooltip says "limited mode".
+
+## Using it
+
+| Key | Action |
+| --- | --- |
+| Alt+Space | Show / hide |
+| ↑ ↓, PgUp PgDn, mouse wheel | Move through results |
+| Enter / click | Open |
+| Ctrl+Enter / Ctrl+O / Ctrl+click | Show in folder |
+| Ctrl+C (with no text selected) | Copy the full path |
+| Ctrl+Backspace | Delete the previous word |
+| Esc, or click elsewhere | Hide |
+
+**Scopes:** start the query with a short keyword to search one folder:
+
+| Query | Searches |
+| --- | --- |
+| `od resume` | OneDrive |
+| `dl invoice` | Downloads |
+| `doc`, `dt`, `pic`, `vid`, `mus`, `home`, `pf` | Documents, Desktop, Pictures, Videos, Music, user folder, Program Files |
+| `od ` (keyword + space, nothing else) | The most recently changed files in that folder |
+
+**Folders only:** start or end the query with `\`, e.g. `\projects` or `projects\`. This works with scopes too: `od resume\` (folders named "resume" in OneDrive), or `od \` (the most recently changed folders in OneDrive).
+
+**Matching:** results are ordered as follows:
+
+1. Exact name
+2. Name start (`res` → `resume.pdf`)
+3. Word start (`cv` → `my_cv.docx`, `Resume` in `MyResume.pdf`)
+4. Anywhere in the name
+5. Letters in order (`rsm` → `ReSuMe`)
+
+Several words must all match: `report q3`.
+
+**Ranking:** each result also gets these adjustments:
+
+- **Boosted:**
+  - Start-menu and Store apps
+  - Documents, media, shortcuts, folders
+  - Files in your user folders
+  - Recently changed files
+  - Things you open often
+- **Penalised:**
+  - System files (`dll`, `sys`, `mui`, `pdb`…)
+  - Hidden files
+  - Files inside `Windows`, `Program Files`, `AppData`
+  - Tool folders such as `.venv`, `.cargo`, `site-packages`
+
+## Settings: `%LOCALAPPDATA%\Bulbasaur\config.toml`
+
+The file is created on first run. Open it from the tray icon → *Open settings folder*. Restart Bulbasaur after editing (tray → Exit, then start it again).
+
+- `hotkey`: the shortcut, e.g. `"alt+space"`, `"ctrl+space"`, `"ctrl+shift+f"`
+- `[scopes]`: add your own, e.g. `nas = 'Z:\'` or `proj = 'C:\Users\Admin\OneDrive\projects'`
+- `exclude_dir_names` / `exclude_paths`: folders that are never indexed
+- `extra_roots`: other drives to index by walking them, e.g. `["Z:\\"]` for the NAS share. These are not live-updated; use tray → *Rebuild index*.
+
+## Other command-line options
+
+- `--query "text"`: open the search box with text already typed
+- `--no-elevate`: don't hand over to the installed admin task
+- `--bench out.txt [queries…]`: diagnostic; prints index time, memory and top results
+
+## How it works
+
+| File | Role |
+| --- | --- |
+| `src/index/mft.rs` | `FSCTL_ENUM_USN_DATA` reads every file record from the MFT. A thread then blocks in `FSCTL_READ_USN_JOURNAL` (no CPU while idle) and applies creates, renames and deletes, batched at most twice a second. |
+| `src/index/walk.rs` | Fallback parallel `FindFirstFileExW` walk at background priority. |
+| `src/index/mod.rs` | Compact index: a 16-byte entry per file plus one shared name buffer. Paths are rebuilt only for displayed rows. |
+| `src/search.rs` | Parallel scan of all names (~2–4 ms per keystroke) and scoring. A newer keystroke cancels the older search. |
+| `src/apps.rs` | Apps from `shell:AppsFolder` (desktop and Store apps). |
+| `src/ui.rs` | Plain Win32/GDI popup and tray icon. The window is created once and only shown or hidden. |
+| `src/shell.rs` | Launches items unelevated through Explorer, plus install/uninstall of the sign-in task. |
+| `src/rank.rs` | File-type classes and launch history (`history.json`). |

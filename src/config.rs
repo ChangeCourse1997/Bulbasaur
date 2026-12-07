@@ -1,0 +1,137 @@
+//! User configuration, stored at %LOCALAPPDATA%\Bulbasaur\config.toml.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use windows::Win32::UI::Shell::{
+    FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures,
+    FOLDERID_Videos,
+};
+
+use crate::util::{data_dir, expand_env, known_folder};
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct Config {
+    /// Global shortcut, e.g. "alt+space", "ctrl+shift+f".
+    pub hotkey: String,
+    /// Maximum number of results kept per query.
+    pub max_results: usize,
+    /// Rows visible in the popup before scrolling.
+    pub visible_rows: usize,
+    /// Folders with these names are never indexed (anywhere on disk).
+    pub exclude_dir_names: Vec<String>,
+    /// These exact folders (and everything below them) are never indexed.
+    pub exclude_paths: Vec<String>,
+    /// Extra folders/drives to index by walking them (e.g. "Z:\\" for a NAS share).
+    pub extra_roots: Vec<String>,
+    /// Scope prefixes: typing "<key> <term>" searches only inside that folder.
+    pub scopes: BTreeMap<String, String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            hotkey: "alt+space".into(),
+            max_results: 60,
+            visible_rows: 8,
+            exclude_dir_names: [
+                "node_modules", ".git", ".svn", ".hg", "__pycache__", ".pytest_cache", ".mypy_cache",
+                ".cache", "cache", "cache2", "code cache", "gpucache", "shadercache", "dawncache",
+                "grshadercache", "cache_data", "$recycle.bin", "system volume information",
+                "$windows.~bt", "$windows.~ws", "$winreagent",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+            exclude_paths: [
+                "C:\\Windows\\WinSxS",
+                "C:\\Windows\\Installer",
+                "C:\\Windows\\servicing",
+                "C:\\Windows\\Temp",
+                "C:\\Windows\\SoftwareDistribution",
+                "C:\\Windows\\assembly",
+                "C:\\Windows\\Prefetch",
+                "C:\\Windows\\Logs",
+                "C:\\Windows\\System32\\DriverStore",
+                "C:\\Windows\\System32\\catroot",
+                "C:\\Windows\\System32\\catroot2",
+                "C:\\Windows\\Microsoft.NET\\assembly",
+                "C:\\ProgramData\\Microsoft\\Windows Defender",
+                "C:\\ProgramData\\Package Cache",
+                "%LOCALAPPDATA%\\Temp",
+                "%LOCALAPPDATA%\\Packages",
+                "%LOCALAPPDATA%\\Microsoft\\Windows\\INetCache",
+                "%LOCALAPPDATA%\\Microsoft\\Windows\\WebCache",
+                "%LOCALAPPDATA%\\Microsoft\\Windows\\Explorer",
+                "%LOCALAPPDATA%\\D3DSCache",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+            extra_roots: vec![],
+            scopes: default_scopes(),
+        }
+    }
+}
+
+fn default_scopes() -> BTreeMap<String, String> {
+    let mut m = BTreeMap::new();
+    if let Ok(od) = std::env::var("OneDrive") {
+        m.insert("od".into(), od);
+    }
+    let kf = [
+        ("dl", &FOLDERID_Downloads),
+        ("doc", &FOLDERID_Documents),
+        ("dt", &FOLDERID_Desktop),
+        ("pic", &FOLDERID_Pictures),
+        ("vid", &FOLDERID_Videos),
+        ("mus", &FOLDERID_Music),
+    ];
+    for (k, id) in kf {
+        if let Some(p) = known_folder(id) {
+            m.insert(k.into(), p);
+        }
+    }
+    if let Ok(home) = std::env::var("USERPROFILE") {
+        m.insert("home".into(), home);
+    }
+    m.insert("pf".into(), "C:\\Program Files".into());
+    m
+}
+
+const HEADER: &str = "\
+# Bulbasaur configuration. Restart Bulbasaur (tray icon -> Exit, then start it again) after editing.
+#
+# hotkey            : global shortcut, e.g. \"alt+space\", \"ctrl+space\", \"ctrl+shift+f\"
+# exclude_dir_names : folder names that are skipped wherever they appear
+# exclude_paths     : exact folders that are skipped (%VARIABLES% are expanded)
+# extra_roots       : extra drives/folders to index by walking them, e.g. [\"Z:\\\\\"]
+# [scopes]          : type \"<key> <term>\" to search only inside that folder, e.g. \"od resume\"
+
+";
+
+pub fn load() -> Config {
+    let path = data_dir().join("config.toml");
+    let mut cfg = match std::fs::read_to_string(&path) {
+        Ok(s) => toml::from_str::<Config>(&s).unwrap_or_else(|e| {
+            crate::util::log(&format!("config.toml parse error, using defaults: {e}"));
+            Config::default()
+        }),
+        Err(_) => {
+            let c = Config::default();
+            if let Ok(body) = toml::to_string_pretty(&c) {
+                let _ = std::fs::write(&path, format!("{HEADER}{body}"));
+            }
+            c
+        }
+    };
+    for v in cfg.scopes.values_mut() {
+        *v = expand_env(v);
+    }
+    cfg.exclude_paths = cfg.exclude_paths.iter().map(|p| expand_env(p)).collect();
+    cfg.extra_roots = cfg.extra_roots.iter().map(|p| expand_env(p)).collect();
+    cfg.max_results = cfg.max_results.clamp(5, 500);
+    cfg.visible_rows = cfg.visible_rows.clamp(3, 20);
+    cfg
+}
