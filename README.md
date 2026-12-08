@@ -27,6 +27,7 @@ Without `--install` it still works if you just run the exe. It then walks the di
 | ↑ ↓, PgUp PgDn, mouse wheel | Move through results |
 | Enter / click | Open |
 | Ctrl+Enter / Ctrl+O / Ctrl+click | Show in folder |
+| Ctrl+Shift+Enter | Open in VS Code (a folder, or a file with its folder) |
 | Ctrl+C (with no text selected) | Copy the full path |
 | Ctrl+Backspace | Delete the previous word |
 | Esc, or click elsewhere | Hide |
@@ -108,6 +109,7 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 - `extra_roots`: other drives to index by walking them, e.g. `["Z:\\"]` for the NAS share. These are not live-updated; use tray → *Rebuild index*.
 - `brightness_down` / `brightness_up`: brightness keys (default `"f9"` / `"f10"`; `""` turns a key off)
 - `brightness_step`: percent per key press (default `5`)
+- `vscode_path`: full path of `Code.exe` for Ctrl+Shift+Enter. Leave it `""` to find VS Code automatically.
 
 ## Other command-line options
 

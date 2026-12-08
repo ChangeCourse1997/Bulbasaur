@@ -74,6 +74,50 @@ pub fn open(target: &str) -> bool {
     shell_exec(target, "")
 }
 
+/// Code.exe: `vscode_path` from config, else the usual per-user / per-machine installs.
+fn vscode_exe() -> Option<String> {
+    let cfg = crate::util::expand_env(&shared().config.vscode_path);
+    if !cfg.trim().is_empty() {
+        return std::path::Path::new(&cfg).is_file().then_some(cfg);
+    }
+    let mut c = Vec::new();
+    if let Ok(la) = std::env::var("LOCALAPPDATA") {
+        c.push(format!("{la}\\Programs\\Microsoft VS Code\\Code.exe"));
+        c.push(format!("{la}\\Programs\\Microsoft VS Code Insiders\\Code - Insiders.exe"));
+    }
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(pf) = std::env::var(var) {
+            c.push(format!("{pf}\\Microsoft VS Code\\Code.exe"));
+        }
+    }
+    c.into_iter().find(|p| std::path::Path::new(p).is_file())
+}
+
+/// Open a folder in VS Code; for a file, open its folder with that file showing.
+pub fn open_in_vscode(path: &str, is_dir: bool) -> bool {
+    let Some(code) = vscode_exe() else {
+        msg(
+            "VS Code was not found.\nSet \"vscode_path\" in %LOCALAPPDATA%\\Bulbasaur\\config.toml to the full path of Code.exe.",
+            true,
+        );
+        return false;
+    };
+    // Quote an argument; a trailing backslash ("C:\") would escape the closing quote.
+    let q = |s: &str| {
+        let s = s.trim_end_matches('\\');
+        if s.ends_with(':') { format!("\"{s}\\.\"") } else { format!("\"{s}\"") }
+    };
+    let args = if is_dir {
+        q(path)
+    } else {
+        match path.rfind('\\') {
+            Some(p) => format!("{} {}", q(&path[..p]), q(path)),
+            None => q(path),
+        }
+    };
+    shell_exec(&code, &args)
+}
+
 pub fn reveal(path: &str) -> bool {
     shell_exec("explorer.exe", &format!("/select,\"{path}\""))
 }

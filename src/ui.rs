@@ -36,7 +36,7 @@ use windows::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL, EM_SETCUEBANNER, EM
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, SetFocus, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_NEXT,
-    VK_PRIOR, VK_RETURN, VK_UP,
+    VK_PRIOR, VK_RETURN, VK_SHIFT, VK_UP,
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::{
@@ -606,6 +606,22 @@ fn activate(hwnd: HWND, reveal: bool) {
     }
 }
 
+/// Ctrl+Shift+Enter: open the selected folder (or a file's folder) in VS Code.
+fn open_in_vscode(hwnd: HWND) {
+    let Some(Some(hit)) = with(|u| u.hits.get(u.sel).cloned()) else { return };
+    // Only real files/folders (not apps, calculator or commands).
+    let Some(path) = hit.path.as_deref().filter(|_| !hit.key.starts_with("app:")) else { return };
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    let ok = shell::open_in_vscode(path, hit.icon == "folder");
+    hide(hwnd);
+    if ok {
+        shared().history.lock().unwrap().record(&hit.key);
+        std::thread::spawn(|| shared().history.lock().unwrap().save());
+    }
+}
+
 fn move_sel(hwnd: HWND, d: i32) {
     with(|u| {
         if u.hits.is_empty() {
@@ -667,6 +683,7 @@ fn handle_key(msg: &MSG) -> bool {
         VK_UP => move_sel(hwnd, -1),
         VK_NEXT => move_sel(hwnd, rows),
         VK_PRIOR => move_sel(hwnd, -rows),
+        VK_RETURN if ctrl && unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0 => open_in_vscode(hwnd),
         VK_RETURN => activate(hwnd, ctrl),
         VK_BACK if ctrl => delete_word(edit),
         _ if ctrl && vk.0 == b'A' as u16 => unsafe {

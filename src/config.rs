@@ -30,6 +30,8 @@ pub struct Config {
     pub brightness_up: String,
     /// Brightness change per key press, in percent.
     pub brightness_step: u32,
+    /// Full path of Code.exe for Ctrl+Shift+Enter ("" = find it automatically).
+    pub vscode_path: String,
     /// Scope prefixes: typing "<key> <term>" searches only inside that folder.
     pub scopes: BTreeMap<String, String>,
 }
@@ -78,6 +80,7 @@ impl Default for Config {
             brightness_down: "f9".into(),
             brightness_up: "f10".into(),
             brightness_step: 5,
+            vscode_path: String::new(),
             scopes: default_scopes(),
         }
     }
@@ -117,6 +120,7 @@ const HEADER: &str = "\
 # extra_roots       : extra drives/folders to index by walking them, e.g. [\"Z:\\\\\"]
 # brightness_down / brightness_up : keys that dim/brighten the monitor under the mouse (\"\" = off)
 # brightness_step   : percent per key press
+# vscode_path       : Code.exe used by Ctrl+Shift+Enter (\"\" = find it automatically)
 # [scopes]          : type \"<key> <term>\" to search only inside that folder, e.g. \"od resume\"
 
 ";
