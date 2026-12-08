@@ -66,6 +66,30 @@ Several words must all match: `report q3`.
   - Files inside `Windows`, `Program Files`, `AppData`
   - Tool folders such as `.venv`, `.cargo`, `site-packages`
 
+## Calculator
+
+Type a sum and the answer appears as the top result. **Enter** (or Ctrl+C) copies it.
+
+- `12*1.08`, `(3+4)/2`, `2^10`, `200*15%` (= 30), `3 x 4`, `1,000*3`
+- Functions: `sqrt(2)`, `cbrt`, `abs`, `round`, `floor`, `ceil`, `ln`, `log` (base 10), `log2`, `exp`, `sin`/`cos`/`tan` (degrees). Constants: `pi`, `e`, `tau`.
+- Start with `=` to force a calculation, e.g. `=sqrt 2` or `=pi`. Without `=`, a query needs an operator or bracket. Dates like `2024-05` are always treated as a file search.
+
+## System commands
+
+Type the command name and press Enter:
+
+| Command | Also matches |
+| --- | --- |
+| Lock | lock screen |
+| Sleep | suspend |
+| Restart | reboot |
+| Shut down | shutdown, power off, turn off |
+| Sign out | log off, log out |
+| Empty recycle bin | empty bin, empty trash |
+| Switch to dark/light mode | dark mode, light mode, toggle theme |
+
+Restart, Shut down and Sign out ask for confirmation first. Windows asks before emptying the Recycle Bin. Commands rank at the top once you've typed 4+ letters, so `res` still finds your resume before Restart.
+
 ## Monitor brightness
 
 **F9** dims and **F10** brightens the monitor under the mouse, in 5% steps. Hold the key to keep going. A small overlay at the bottom of that monitor shows the new level.

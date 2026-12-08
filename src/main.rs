@@ -10,6 +10,7 @@
 mod apps;
 mod bench;
 mod brightness;
+mod calc;
 mod config;
 mod hotkey;
 mod index;
@@ -18,6 +19,7 @@ mod rank;
 mod search;
 mod shell;
 mod state;
+mod syscmd;
 mod ui;
 mod util;
 

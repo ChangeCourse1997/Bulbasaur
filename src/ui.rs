@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::search::{self, Hit};
 use crate::state::*;
 use crate::util::{data_dir, make_icon, wide};
-use crate::{apps, brightness, hotkey, osd, shell};
+use crate::{apps, brightness, hotkey, osd, shell, syscmd};
 
 pub const CLASS_NAME: &str = "BulbasaurWnd";
 const ID_EDIT: usize = 100;
@@ -87,6 +87,7 @@ struct Ui {
     f_name: HFONT,
     f_path: HFONT,
     f_glyph: HFONT,
+    f_icon: HFONT,
     theme: Theme,
     bg_brush: HBRUSH,
     hits: Vec<Hit>,
@@ -251,7 +252,7 @@ impl Ui {
     fn set_dpi(&mut self, dpi: u32) {
         self.dpi = dpi.max(96);
         unsafe {
-            for f in [self.f_edit, self.f_name, self.f_path, self.f_glyph] {
+            for f in [self.f_edit, self.f_name, self.f_path, self.f_glyph, self.f_icon] {
                 if !f.is_invalid() {
                     let _ = DeleteObject(f);
                 }
@@ -261,6 +262,7 @@ impl Ui {
         self.f_name = font(-self.px(15), 400, "Segoe UI");
         self.f_path = font(-self.px(12), 400, "Segoe UI");
         self.f_glyph = font(-self.px(18), 400, "Segoe Fluent Icons");
+        self.f_icon = font(-self.px(24), 400, "Segoe Fluent Icons");
         unsafe {
             SendMessageW(self.edit, WM_SETFONT, WPARAM(self.f_edit.0 as usize), LPARAM(0));
         }
@@ -370,10 +372,17 @@ impl Ui {
                     SelectObject(mdc, ob);
                     let _ = DeleteObject(br);
                 }
-                let icon = self.icon(&hit.icon);
-                if !icon.is_invalid() {
-                    let s = self.px(ICON);
-                    let _ = DrawIconEx(mdc, self.px(22), y + (self.px(ROW) - s) / 2, icon, s, s, 0, HBRUSH::default(), DI_NORMAL);
+                if let Some(g) = hit.icon.strip_prefix("glyph:") {
+                    SelectObject(mdc, self.f_icon);
+                    SetTextColor(mdc, self.theme.text);
+                    let mut r = RECT { left: self.px(22), top: y, right: self.px(22 + ICON), bottom: y + self.px(ROW) };
+                    draw_text(mdc, g, &mut r, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+                } else {
+                    let icon = self.icon(&hit.icon);
+                    if !icon.is_invalid() {
+                        let s = self.px(ICON);
+                        let _ = DrawIconEx(mdc, self.px(22), y + (self.px(ROW) - s) / 2, icon, s, s, 0, HBRUSH::default(), DI_NORMAL);
+                    }
                 }
                 let text_l = self.px(66);
                 let text_r = w - self.px(110);
@@ -570,6 +579,19 @@ fn ctrl_down() -> bool {
 
 fn activate(hwnd: HWND, reveal: bool) {
     let Some(Some(hit)) = with(|u| u.hits.get(u.sel).cloned()) else { return };
+    if let Some(v) = hit.target.strip_prefix("calc:") {
+        shell::copy_text(hwnd, v);
+        hide(hwnd);
+        return;
+    }
+    if let Some(id) = hit.target.strip_prefix("cmd:") {
+        hide(hwnd);
+        if syscmd::run(id, hwnd) {
+            shared().history.lock().unwrap().record(&hit.key);
+            std::thread::spawn(|| shared().history.lock().unwrap().save());
+        }
+        return;
+    }
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
@@ -657,7 +679,8 @@ fn handle_key(msg: &MSG) -> bool {
                 return false; // let the edit box copy its selected text
             }
             if let Some(Some(hit)) = with(|u| u.hits.get(u.sel).cloned()) {
-                shell::copy_text(hwnd, hit.path.as_deref().unwrap_or(&hit.target));
+                let t = hit.target.strip_prefix("calc:").unwrap_or(&hit.target);
+                shell::copy_text(hwnd, hit.path.as_deref().unwrap_or(t));
             }
         }
         _ => return false,
@@ -925,6 +948,7 @@ pub fn create() -> HWND {
             f_name: HFONT::default(),
             f_path: HFONT::default(),
             f_glyph: HFONT::default(),
+            f_icon: HFONT::default(),
             theme: Theme { bg: rgb(0, 0, 0), text: rgb(0, 0, 0), dim: rgb(0, 0, 0), sel: rgb(0, 0, 0), sep: rgb(0, 0, 0) },
             bg_brush: HBRUSH::default(),
             hits: Vec::new(),

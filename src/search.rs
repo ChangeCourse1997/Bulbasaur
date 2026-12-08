@@ -10,6 +10,7 @@ use crate::config::Config;
 use crate::index::{Index, F_DEL, F_HIDDEN, F_ROOT, F_SYSTEM, NONE};
 use crate::rank::{self, C_APP, C_EXE, C_FOLDER, C_LINK};
 use crate::state::{shared, WM_APP_RESULTS};
+use crate::syscmd;
 use crate::util::now_secs;
 
 #[derive(Clone)]
@@ -190,6 +191,7 @@ fn resolve_scope(idx: &Index, path: &str) -> Option<u32> {
 
 enum Src {
     App(usize),
+    Cmd(usize),
     File(u32, String),
 }
 
@@ -216,6 +218,20 @@ pub fn search(query: &str, gen: u64) -> Option<Vec<Hit>> {
     let now_min = (now / 60) as u32;
 
     let mut cands: Vec<(i32, Src)> = Vec::new();
+    let calc = if scope_path.is_none() { crate::calc::eval(query) } else { None };
+
+    // ---- system commands (prefix / word matches only, no fuzzy)
+    if scope_path.is_none() && !folders_only {
+        for (i, c) in syscmd::CMDS.iter().enumerate() {
+            let best = c.words.iter().filter_map(|w| tm.score(w.as_bytes(), w.as_bytes())).max();
+            if let Some(s) = best.filter(|&s| s >= 50) {
+                // "res" is more likely a resume than "restart": only boost commands once
+                // the query is specific enough.
+                let boost = if tm.total_len >= 4 || s >= 100 { rank::class_boost(C_APP) } else { 0 };
+                cands.push((s + boost, Src::Cmd(i)));
+            }
+        }
+    }
 
     // ---- apps
     let apps = sh.apps.read().unwrap();
@@ -324,15 +340,30 @@ pub fn search(query: &str, gen: u64) -> Option<Vec<Hit>> {
             cands.push((s + hist.boost(&key, now), Src::File(i, path)));
         }
         for c in cands.iter_mut() {
-            if let Src::App(i) = c.1 {
-                let key = format!("app:{}", apps.list[i].id.to_lowercase());
-                c.0 += hist.boost(&key, now);
+            match c.1 {
+                Src::App(i) => {
+                    let key = format!("app:{}", apps.list[i].id.to_lowercase());
+                    c.0 += hist.boost(&key, now);
+                }
+                Src::Cmd(i) => c.0 += hist.boost(&format!("cmd:{}", syscmd::CMDS[i].id), now),
+                Src::File(..) => {}
             }
         }
     }
     cands.sort_by(|a, b| b.0.cmp(&a.0));
 
     let mut hits = Vec::with_capacity(cfg.max_results);
+    if let Some((display, plain)) = calc {
+        hits.push(Hit {
+            name: format!("= {display}"),
+            detail: "Enter copies the result".into(),
+            label: "Calculator".into(),
+            target: format!("calc:{plain}"),
+            path: None,
+            icon: "glyph:\u{E8EF}".into(),
+            key: String::new(),
+        });
+    }
     for (_, src) in cands {
         if hits.len() >= cfg.max_results {
             break;
@@ -348,6 +379,18 @@ pub fn search(query: &str, gen: u64) -> Option<Vec<Hit>> {
                     path: if a.id.contains(":\\") { Some(a.id.clone()) } else { None },
                     icon: format!("app:{}", a.id),
                     key: format!("app:{}", a.id.to_lowercase()),
+                });
+            }
+            Src::Cmd(i) => {
+                let c = &syscmd::CMDS[i];
+                hits.push(Hit {
+                    name: syscmd::name(c),
+                    detail: c.detail.into(),
+                    label: "Command".into(),
+                    target: format!("cmd:{}", c.id),
+                    path: None,
+                    icon: format!("glyph:{}", c.glyph),
+                    key: format!("cmd:{}", c.id),
                 });
             }
             Src::File(i, path) => {
