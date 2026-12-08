@@ -15,6 +15,8 @@ target\release\bulbasaur.exe --install
 
 Programs and files you open from Bulbasaur are launched **through Explorer as your normal user**, not as admin.
 
+After changing the code, double-click `build-and-run.bat`. It stops the running copy, rebuilds and starts it again. If the build fails, it restarts the previous version.
+
 To remove it: `bulbasaur.exe --uninstall`. Settings stay in `%LOCALAPPDATA%\Bulbasaur`.
 
 Without `--install` it still works if you just run the exe. It then walks the disk instead, which takes a few seconds and refreshes every 30 minutes. Its tray tooltip says "limited mode".
@@ -112,9 +114,9 @@ F9 and F10 are taken system-wide while Bulbasaur runs, so other apps no longer r
 The file is created on first run. Open it from the tray icon → *Open settings folder*. Restart Bulbasaur after editing (tray → Exit, then start it again).
 
 - `hotkey`: the shortcut, e.g. `"alt+space"`, `"ctrl+space"`, `"ctrl+shift+f"`
-- `[scopes]`: add your own, e.g. `nas = 'Z:\'` or `proj = 'C:\Users\Admin\OneDrive\projects'`
+- `[scopes]`: add your own, e.g. `nas = '\\HOME\personal_folder'` or `proj = 'C:\Users\Admin\OneDrive\projects'`
 - `exclude_dir_names` / `exclude_paths`: folders that are never indexed
-- `extra_roots`: other drives to index by walking them, e.g. `["Z:\\"]` for the NAS share. These are not live-updated; use tray → *Rebuild index*.
+- `extra_roots`: other drives or network shares to index by walking them, e.g. `['Z:\']` or `['\\HOME\personal_folder']`. These are not live-updated; use tray → *Rebuild index*. To search a share with a scope keyword, put the same path in both `extra_roots` and `[scopes]`.
 - `brightness_down` / `brightness_up`: brightness keys (default `"f9"` / `"f10"`; `""` turns a key off)
 - `brightness_step`: percent per key press (default `5`)
 - `vscode_path`: full path of `Code.exe` for Ctrl+Shift+Enter. Leave it `""` to find VS Code automatically.
@@ -122,6 +124,7 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 ## Other command-line options
 
 - `--query "text"`: open the search box with text already typed
+- `--quit`: tell the running copy to exit
 - `--no-elevate`: don't hand over to the installed admin task
 - `--bench out.txt [queries…]`: diagnostic; prints index time, memory and top results
 

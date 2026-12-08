@@ -218,17 +218,19 @@ impl Index {
     /// Resolve an absolute path ("C:\\Users\\me") to an entry. Linear per component.
     pub fn find_path(&self, path: &str) -> Option<u32> {
         let p = path.trim().trim_end_matches('\\');
-        let mut comps = p.split('\\');
-        let first = comps.next()?;
-        let mut cur = self
+        // Roots are stored under their whole name: "C:" or a share like "\\server\share".
+        let (mut cur, rest) = self
             .entries
             .iter()
             .enumerate()
-            .find(|(i, e)| {
-                e.flags & F_ROOT != 0 && e.flags & F_DEL == 0 && eq_ci(self.name(*i as u32), first)
-            })
-            .map(|(i, _)| i as u32)?;
-        for c in comps {
+            .filter(|(_, e)| e.flags & F_ROOT != 0 && e.flags & F_DEL == 0)
+            .find_map(|(i, _)| {
+                let r = self.name(i as u32);
+                let rest = p.get(r.len()..)?;
+                (eq_ci(&p[..r.len()], r) && (rest.is_empty() || rest.starts_with('\\')))
+                    .then_some((i as u32, rest))
+            })?;
+        for c in rest.split('\\') {
             if c.is_empty() {
                 continue;
             }
@@ -573,4 +575,24 @@ fn merge_into_live(tmp: Index) {
         idx.push(&name, parent, e.flags, e.stamp);
     }
     idx.gen += 1;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_path_drive_and_share_roots() {
+        let mut idx = Index::new();
+        let c = idx.push("C:", NONE, F_DIR | F_ROOT, 0);
+        let users = idx.push("Users", c, F_DIR, 0);
+        let share = idx.push(r"\\HOME\personal_folder", NONE, F_DIR | F_ROOT, 0);
+        let docs = idx.push("Docs", share, F_DIR, 0);
+        assert_eq!(idx.find_path(r"C:\Users"), Some(users));
+        assert_eq!(idx.find_path(r"c:\users\"), Some(users));
+        assert_eq!(idx.find_path(r"\\HOME\personal_folder"), Some(share));
+        assert_eq!(idx.find_path(r"\\home\Personal_Folder\docs"), Some(docs));
+        assert_eq!(idx.find_path(r"\\HOME\personal_folder2"), None);
+        assert_eq!(idx.path(docs), r"\\HOME\personal_folder\Docs");
+    }
 }

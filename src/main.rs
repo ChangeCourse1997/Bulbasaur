@@ -72,6 +72,12 @@ fn main() {
         return;
     }
 
+    if has("--quit") {
+        // Ask the running instance to exit (works even when it runs as admin).
+        ui::signal_existing(state::WM_APP_QUIT);
+        return;
+    }
+
     let elevated = util::is_elevated();
     let Some(mut mutex) = acquire_instance() else {
         ui::signal_existing(state::WM_APP_TOGGLE);

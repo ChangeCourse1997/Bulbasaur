@@ -117,7 +117,8 @@ const HEADER: &str = "\
 # hotkey            : global shortcut, e.g. \"alt+space\", \"ctrl+space\", \"ctrl+shift+f\"
 # exclude_dir_names : folder names that are skipped wherever they appear
 # exclude_paths     : exact folders that are skipped (%VARIABLES% are expanded)
-# extra_roots       : extra drives/folders to index by walking them, e.g. [\"Z:\\\\\"]
+# extra_roots       : extra drives, folders or network shares to index by walking them,
+#                     e.g. ['Z:\\'] or ['\\\\server\\share']
 # brightness_down / brightness_up : keys that dim/brighten the monitor under the mouse (\"\" = off)
 # brightness_step   : percent per key press
 # vscode_path       : Code.exe used by Ctrl+Shift+Enter (\"\" = find it automatically)
