@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::search::{self, Hit};
 use crate::state::*;
 use crate::util::{data_dir, make_icon, wide};
-use crate::{apps, shell};
+use crate::{apps, brightness, hotkey, osd, shell};
 
 pub const CLASS_NAME: &str = "BulbasaurWnd";
 const ID_EDIT: usize = 100;
@@ -75,7 +75,7 @@ struct Theme {
     sep: COLORREF,
 }
 
-fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+pub(crate) fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
 }
 
@@ -113,7 +113,7 @@ fn with<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     })
 }
 
-fn font(height: i32, weight: i32, face: &str) -> HFONT {
+pub(crate) fn font(height: i32, weight: i32, face: &str) -> HFONT {
     let mut lf = LOGFONTW {
         lfHeight: height,
         lfWeight: weight,
@@ -127,7 +127,7 @@ fn font(height: i32, weight: i32, face: &str) -> HFONT {
     unsafe { CreateFontIndirectW(&lf) }
 }
 
-fn system_dark() -> bool {
+pub(crate) fn system_dark() -> bool {
     let mut v: u32 = 1;
     let mut sz = 4u32;
     let r = unsafe {
@@ -144,7 +144,7 @@ fn system_dark() -> bool {
     r == ERROR_SUCCESS && v == 0
 }
 
-fn draw_text(hdc: HDC, s: &str, r: &mut RECT, fmt: DRAW_TEXT_FORMAT) {
+pub(crate) fn draw_text(hdc: HDC, s: &str, r: &mut RECT, fmt: DRAW_TEXT_FORMAT) {
     let mut v: Vec<u16> = s.encode_utf16().collect();
     if v.is_empty() {
         return;
@@ -703,9 +703,23 @@ fn on_results(hwnd: HWND) {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_HOTKEY if matches!(wp.0 as i32, hotkey::BRIGHT_DOWN_ID | hotkey::BRIGHT_UP_ID) => {
+            let step = shared().config.brightness_step.clamp(1, 100) as i32;
+            brightness::nudge(if wp.0 as i32 == hotkey::BRIGHT_UP_ID { step } else { -step });
+            LRESULT(0)
+        }
         WM_HOTKEY | WM_APP_TOGGLE => {
             toggle(hwnd);
             LRESULT(0)
+        }
+        WM_APP_BRIGHTNESS => {
+            let pct = (wp.0 != brightness::UNSUPPORTED).then_some(wp.0 as u32);
+            osd::show(pct, lp.0);
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE => {
+            brightness::invalidate();
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_APP_HIDE => {
             if GetForegroundWindow() != hwnd {

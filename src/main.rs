@@ -9,9 +9,11 @@
 
 mod apps;
 mod bench;
+mod brightness;
 mod config;
 mod hotkey;
 mod index;
+mod osd;
 mod rank;
 mod search;
 mod shell;
@@ -122,6 +124,10 @@ fn main() {
             MessageBoxW(HWND::default(), pcwstr(&t), pcwstr(&c), MB_OK | MB_ICONWARNING);
         }
     }
+
+    let cfg = &state::shared().config;
+    hotkey::register_repeating(hwnd, hotkey::BRIGHT_DOWN_ID, &cfg.brightness_down);
+    hotkey::register_repeating(hwnd, hotkey::BRIGHT_UP_ID, &cfg.brightness_up);
 
     std::thread::spawn(move || index::run_indexer(elevated));
     apps::refresh_async(Duration::ZERO);

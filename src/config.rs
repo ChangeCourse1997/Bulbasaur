@@ -25,6 +25,11 @@ pub struct Config {
     pub exclude_paths: Vec<String>,
     /// Extra folders/drives to index by walking them (e.g. "Z:\\" for a NAS share).
     pub extra_roots: Vec<String>,
+    /// Brightness hotkeys for the monitor under the cursor ("" disables).
+    pub brightness_down: String,
+    pub brightness_up: String,
+    /// Brightness change per key press, in percent.
+    pub brightness_step: u32,
     /// Scope prefixes: typing "<key> <term>" searches only inside that folder.
     pub scopes: BTreeMap<String, String>,
 }
@@ -70,6 +75,9 @@ impl Default for Config {
             .map(|s| s.to_string())
             .collect(),
             extra_roots: vec![],
+            brightness_down: "f9".into(),
+            brightness_up: "f10".into(),
+            brightness_step: 5,
             scopes: default_scopes(),
         }
     }
@@ -107,6 +115,8 @@ const HEADER: &str = "\
 # exclude_dir_names : folder names that are skipped wherever they appear
 # exclude_paths     : exact folders that are skipped (%VARIABLES% are expanded)
 # extra_roots       : extra drives/folders to index by walking them, e.g. [\"Z:\\\\\"]
+# brightness_down / brightness_up : keys that dim/brighten the monitor under the mouse (\"\" = off)
+# brightness_step   : percent per key press
 # [scopes]          : type \"<key> <term>\" to search only inside that folder, e.g. \"od resume\"
 
 ";

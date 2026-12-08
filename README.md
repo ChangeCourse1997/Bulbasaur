@@ -66,6 +66,14 @@ Several words must all match: `report q3`.
   - Files inside `Windows`, `Program Files`, `AppData`
   - Tool folders such as `.venv`, `.cargo`, `site-packages`
 
+## Monitor brightness
+
+**F9** dims and **F10** brightens the monitor under the mouse, in 5% steps. Hold the key to keep going. A small overlay at the bottom of that monitor shows the new level.
+
+It talks to external monitors over DDC/CI. If the overlay says "No DDC/CI on this monitor", turn DDC/CI on in the monitor's own menu. Laptop panels aren't supported.
+
+F9 and F10 are taken system-wide while Bulbasaur runs, so other apps no longer receive them. Change or disable them in the settings below.
+
 ## Settings: `%LOCALAPPDATA%\Bulbasaur\config.toml`
 
 The file is created on first run. Open it from the tray icon → *Open settings folder*. Restart Bulbasaur after editing (tray → Exit, then start it again).
@@ -74,6 +82,8 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 - `[scopes]`: add your own, e.g. `nas = 'Z:\'` or `proj = 'C:\Users\Admin\OneDrive\projects'`
 - `exclude_dir_names` / `exclude_paths`: folders that are never indexed
 - `extra_roots`: other drives to index by walking them, e.g. `["Z:\\"]` for the NAS share. These are not live-updated; use tray → *Rebuild index*.
+- `brightness_down` / `brightness_up`: brightness keys (default `"f9"` / `"f10"`; `""` turns a key off)
+- `brightness_step`: percent per key press (default `5`)
 
 ## Other command-line options
 
