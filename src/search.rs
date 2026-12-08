@@ -10,6 +10,7 @@ use crate::config::Config;
 use crate::index::{Index, F_DEL, F_HIDDEN, F_ROOT, F_SYSTEM, NONE};
 use crate::rank::{self, C_APP, C_EXE, C_FOLDER, C_LINK};
 use crate::state::{shared, WM_APP_RESULTS};
+use crate::settings;
 use crate::syscmd;
 use crate::util::now_secs;
 
@@ -192,7 +193,33 @@ fn resolve_scope(idx: &Index, path: &str) -> Option<u32> {
 enum Src {
     App(usize),
     Cmd(usize),
+    Setting(usize),
     File(u32, String),
+}
+
+/// Scored Windows Settings pages. The word "settings" in the query is ignored, so
+/// "bluetooth settings" works; only word-start matches count (no substrings or fuzzy).
+fn match_settings(terms: &[Vec<u8>]) -> Vec<(i32, usize)> {
+    let st: Vec<Vec<u8>> =
+        terms.iter().filter(|t| !matches!(t.as_slice(), b"settings" | b"setting")).cloned().collect();
+    if st.is_empty() {
+        return Vec::new();
+    }
+    let tm = Terms::new(&st);
+    let mut out = Vec::new();
+    for (i, p) in settings::PAGES.iter().enumerate() {
+        let name = p.name.to_lowercase();
+        let best = std::iter::once((name.as_str(), p.name))
+            .chain(p.words.iter().map(|w| (*w, *w)))
+            .filter_map(|(n, raw)| tm.score(n.as_bytes(), raw.as_bytes()))
+            .max();
+        if let Some(s) = best.filter(|&s| s >= 60) {
+            // A bit below apps and commands, and only once the query is specific enough.
+            let boost = if tm.total_len >= 4 || s >= 100 { 45 } else { 0 };
+            out.push((s + boost, i));
+        }
+    }
+    out
 }
 
 const CHUNK: usize = 16 * 1024;
@@ -231,6 +258,11 @@ pub fn search(query: &str, gen: u64) -> Option<Vec<Hit>> {
                 cands.push((s + boost, Src::Cmd(i)));
             }
         }
+    }
+
+    // ---- Windows Settings pages ("bluetooth", "wifi settings"): word-start matches only
+    if scope_path.is_none() && !folders_only {
+        cands.extend(match_settings(&terms).into_iter().map(|(s, i)| (s, Src::Setting(i))));
     }
 
     // ---- apps
@@ -346,6 +378,7 @@ pub fn search(query: &str, gen: u64) -> Option<Vec<Hit>> {
                     c.0 += hist.boost(&key, now);
                 }
                 Src::Cmd(i) => c.0 += hist.boost(&format!("cmd:{}", syscmd::CMDS[i].id), now),
+                Src::Setting(i) => c.0 += hist.boost(&format!("set:{}", settings::PAGES[i].cmd), now),
                 Src::File(..) => {}
             }
         }
@@ -391,6 +424,18 @@ pub fn search(query: &str, gen: u64) -> Option<Vec<Hit>> {
                     path: None,
                     icon: format!("glyph:{}", c.glyph),
                     key: format!("cmd:{}", c.id),
+                });
+            }
+            Src::Setting(i) => {
+                let p = &settings::PAGES[i];
+                hits.push(Hit {
+                    name: p.name.into(),
+                    detail: p.detail.into(),
+                    label: "Settings".into(),
+                    target: format!("set:{}", p.cmd),
+                    path: None,
+                    icon: format!("glyph:{}", p.glyph),
+                    key: format!("set:{}", p.cmd),
                 });
             }
             Src::File(i, path) => {
@@ -450,6 +495,27 @@ mod tests {
     fn multi_word_any_order() {
         assert!(sc("Quarterly Report Q3.xlsx", "q3 report").is_some());
         assert!(sc("Quarterly Report Q3.xlsx", "report q4").is_none());
+    }
+
+    fn top_setting(q: &str) -> Option<&'static str> {
+        let terms: Vec<Vec<u8>> = q.split_whitespace().map(|s| s.as_bytes().to_vec()).collect();
+        let mut m = match_settings(&terms);
+        m.sort_by(|a, b| b.0.cmp(&a.0));
+        m.first().map(|&(_, i)| settings::PAGES[i].name)
+    }
+
+    #[test]
+    fn settings_pages() {
+        assert_eq!(top_setting("bluetooth"), Some("Bluetooth & devices"));
+        assert_eq!(top_setting("bluetooth settings"), Some("Bluetooth & devices"));
+        assert_eq!(top_setting("internet"), Some("Network & internet"));
+        assert_eq!(top_setting("wifi"), Some("Wi-Fi"));
+        assert_eq!(top_setting("display"), Some("Display"));
+        assert_eq!(top_setting("env vars"), Some("Environment Variables"));
+        assert_eq!(top_setting("night light"), Some("Night light"));
+        assert_eq!(top_setting("settings"), None);
+        // substrings don't count
+        assert_eq!(top_setting("tooth"), None);
     }
 
     #[test]

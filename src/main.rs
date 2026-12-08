@@ -17,6 +17,7 @@ mod index;
 mod osd;
 mod rank;
 mod search;
+mod settings;
 mod shell;
 mod state;
 mod syscmd;

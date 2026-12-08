@@ -91,6 +91,14 @@ Type the command name and press Enter:
 
 Restart, Shut down and Sign out ask for confirmation first. Windows asks before emptying the Recycle Bin. Commands rank at the top once you've typed 4+ letters, so `res` still finds your resume before Restart.
 
+## Windows Settings
+
+Type what you want to change and press Enter to open that Settings page: `bluetooth`, `wifi`, `internet`, `display`, `sound`, `vpn`, `night light`, `default apps`, `startup apps`, `windows update`, `storage`, `wallpaper`… Adding the word "settings" is fine (`bluetooth settings`).
+
+Classic tools are included too: `control panel`, `device manager`, `env vars` (Environment Variables), `network connections`, `services`, `disk management`, `event viewer`, `power options`, `credential manager`.
+
+Settings only match at the start of a word, so `tooth` doesn't find Bluetooth. Ctrl+C copies the page's `ms-settings:` link. The full list is in `src/settings.rs`.
+
 ## Monitor brightness
 
 **F9** dims and **F10** brightens the monitor under the mouse, in 5% steps. Hold the key to keep going. A small overlay at the bottom of that monitor shows the new level.
@@ -125,6 +133,7 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 | `src/index/walk.rs` | Fallback parallel `FindFirstFileExW` walk at background priority. |
 | `src/index/mod.rs` | Compact index: a 16-byte entry per file plus one shared name buffer. Paths are rebuilt only for displayed rows. |
 | `src/search.rs` | Parallel scan of all names (~2–4 ms per keystroke) and scoring. A newer keystroke cancels the older search. |
+| `src/settings.rs` | Static table of Windows Settings pages (`ms-settings:` links) and Control Panel tools. |
 | `src/apps.rs` | Apps from `shell:AppsFolder` (desktop and Store apps). |
 | `src/ui.rs` | Plain Win32/GDI popup and tray icon. The window is created once and only shown or hidden. |
 | `src/shell.rs` | Launches items unelevated through Explorer, plus install/uninstall of the sign-in task. |
