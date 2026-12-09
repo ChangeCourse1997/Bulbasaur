@@ -34,6 +34,8 @@ pub struct Config {
     pub vscode_path: String,
     /// Scope prefixes: typing "<key> <term>" searches only inside that folder.
     pub scopes: BTreeMap<String, String>,
+    /// Web shortcuts: typing "<key> <text>" opens the link with the text filled in.
+    pub web: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -82,8 +84,15 @@ impl Default for Config {
             brightness_step: 5,
             vscode_path: String::new(),
             scopes: default_scopes(),
+            web: default_web(),
         }
     }
+}
+
+fn default_web() -> BTreeMap<String, String> {
+    let mut m = BTreeMap::new();
+    m.insert("aram".into(), "https://op.gg/lol/modes/aram-mayhem/{slug}/build".into());
+    m
 }
 
 fn default_scopes() -> BTreeMap<String, String> {
@@ -123,6 +132,9 @@ const HEADER: &str = "\
 # brightness_step   : percent per key press
 # vscode_path       : Code.exe used by Ctrl+Shift+Enter (\"\" = find it automatically)
 # [scopes]          : type \"<key> <term>\" to search only inside that folder, e.g. \"od resume\"
+# [web]             : type \"<key> <text>\" and press Enter to open the link with the text filled in.
+#                     {} = the text as typed (URL-encoded); {slug} = lower-case letters/digits only,
+#                     e.g. aram = \"https://op.gg/lol/modes/aram-mayhem/{slug}/build\" (\"aram Miss Fortune\")
 
 ";
 

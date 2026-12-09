@@ -595,6 +595,11 @@ fn activate(hwnd: HWND, reveal: bool) {
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
+    if let Some(url) = hit.target.strip_prefix("web:") {
+        shell::open(url);
+        hide(hwnd);
+        return;
+    }
     let ok = match (&hit.path, reveal) {
         (Some(p), true) => shell::reveal(p),
         _ => match hit.target.strip_prefix("set:") {
@@ -699,7 +704,12 @@ fn handle_key(msg: &MSG) -> bool {
                 return false; // let the edit box copy its selected text
             }
             if let Some(Some(hit)) = with(|u| u.hits.get(u.sel).cloned()) {
-                let t = hit.target.strip_prefix("calc:").or(hit.target.strip_prefix("set:")).unwrap_or(&hit.target);
+                let t = hit
+                    .target
+                    .strip_prefix("calc:")
+                    .or(hit.target.strip_prefix("set:"))
+                    .or(hit.target.strip_prefix("web:"))
+                    .unwrap_or(&hit.target);
                 shell::copy_text(hwnd, hit.path.as_deref().unwrap_or(t));
             }
         }

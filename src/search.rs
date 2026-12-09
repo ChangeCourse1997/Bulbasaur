@@ -175,6 +175,40 @@ fn parse_scope<'a>(q: &'a str, cfg: &'a Config) -> (Option<&'a str>, &'a str) {
     (None, q.trim())
 }
 
+/// Percent-encode everything except RFC 3986 unreserved characters.
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// "aram Miss Fortune" -> a hit that opens the [web] link for "aram" with the text filled in.
+fn web_hit(q: &str, cfg: &Config) -> Option<Hit> {
+    let (key, text) = q.trim_start().split_once(char::is_whitespace)?;
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let (_, tpl) = cfg.web.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))?;
+    let slug: String = text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect();
+    let url = tpl.replace("{slug}", &url_encode(&slug)).replace("{}", &url_encode(text));
+    Some(Hit {
+        name: text.to_string(),
+        detail: url.clone(),
+        label: "Web".into(),
+        target: format!("web:{url}"),
+        path: None,
+        icon: "glyph:\u{E774}".into(),
+        key: String::new(),
+    })
+}
+
 fn resolve_scope(idx: &Index, path: &str) -> Option<u32> {
     let sh = shared();
     let mut cache = sh.scope_cache.lock().unwrap();
@@ -231,10 +265,14 @@ pub fn search(query: &str, gen: u64) -> Option<Vec<Hit>> {
     if query.trim().is_empty() {
         return Some(Vec::new());
     }
+    // A leading space means "folders only": " projects", " od resume", " od " (recent folders).
+    let folders_only = query.starts_with(char::is_whitespace);
     let (scope_path, term) = parse_scope(query, cfg);
-    // A leading or trailing backslash means "folders only": `\projects`, `od resume\`.
-    let folders_only = term.starts_with('\\') || term.ends_with('\\');
-    let term = term.trim_matches('\\').trim();
+    if scope_path.is_none() && !folders_only {
+        if let Some(h) = web_hit(query, cfg) {
+            return Some(vec![h]);
+        }
+    }
     let terms: Vec<Vec<u8>> =
         term.to_lowercase().split_whitespace().map(|s| s.as_bytes().to_vec()).collect();
     if terms.is_empty() && scope_path.is_none() {
@@ -245,7 +283,7 @@ pub fn search(query: &str, gen: u64) -> Option<Vec<Hit>> {
     let now_min = (now / 60) as u32;
 
     let mut cands: Vec<(i32, Src)> = Vec::new();
-    let calc = if scope_path.is_none() { crate::calc::eval(query) } else { None };
+    let calc = if scope_path.is_none() && !folders_only { crate::calc::eval(query) } else { None };
 
     // ---- system commands (prefix / word matches only, no fuzzy)
     if scope_path.is_none() && !folders_only {

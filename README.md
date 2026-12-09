@@ -43,7 +43,7 @@ Without `--install` it still works if you just run the exe. It then walks the di
 | `doc`, `dt`, `pic`, `vid`, `mus`, `home`, `pf` | Documents, Desktop, Pictures, Videos, Music, user folder, Program Files |
 | `od ` (keyword + space, nothing else) | The most recently changed files in that folder |
 
-**Folders only:** start or end the query with `\`, e.g. `\projects` or `projects\`. This works with scopes too: `od resume\` (folders named "resume" in OneDrive), or `od \` (the most recently changed folders in OneDrive).
+**Folders only:** start the query with a space, e.g. ` projects`. This works with scopes too: ` od resume` (folders named "resume" in OneDrive), or ` od ` (the most recently changed folders in OneDrive).
 
 **Matching:** results are ordered as follows:
 
@@ -101,6 +101,17 @@ Classic tools are included too: `control panel`, `device manager`, `env vars` (E
 
 Settings only match at the start of a word, so `tooth` doesn't find Bluetooth. Ctrl+C copies the page's `ms-settings:` link. The full list is in `src/settings.rs`.
 
+## Web shortcuts
+
+Type a keyword, a space and some text, then press **Enter** to open a web page with the text filled in. Ctrl+C copies the link.
+
+| Query | Opens |
+| --- | --- |
+| `aram jinx` | `https://op.gg/lol/modes/aram-mayhem/jinx/build` |
+| `aram Miss Fortune` | `https://op.gg/lol/modes/aram-mayhem/missfortune/build` |
+
+Add your own under `[web]` in the settings (see below).
+
 ## Monitor brightness
 
 **F9** dims and **F10** brightens the monitor under the mouse, in 5% steps. Hold the key to keep going. A small overlay at the bottom of that monitor shows the new level.
@@ -120,6 +131,7 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 - `brightness_down` / `brightness_up`: brightness keys (default `"f9"` / `"f10"`; `""` turns a key off)
 - `brightness_step`: percent per key press (default `5`)
 - `vscode_path`: full path of `Code.exe` for Ctrl+Shift+Enter. Leave it `""` to find VS Code automatically.
+- `[web]`: web shortcuts, `keyword = "link"`. In the link, `{slug}` becomes the text in lower case with only letters and digits (`Kai'Sa` → `kaisa`). `{}` becomes the text as typed, URL-encoded. For example `aram = "https://op.gg/lol/modes/aram-mayhem/{slug}/build"` or `yt = "https://www.youtube.com/results?search_query={}"`. If you add a `[web]` section, it replaces the built-in `aram` shortcut, so include `aram` in it if you still want it.
 
 ## Other command-line options
 
