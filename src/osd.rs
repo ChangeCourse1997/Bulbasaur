@@ -1,4 +1,5 @@
-//! Small brightness overlay shown at the bottom of a monitor (plain GDI, never activated).
+//! Small overlay shown at the bottom of a monitor (plain GDI, never activated): brightness
+//! level, or a one-line message such as the Game boost result.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -12,8 +13,8 @@ use windows::Win32::Graphics::Dwm::{
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
     DeleteObject, EndPaint, FillRect, GetMonitorInfoW, GetStockObject, RoundRect, SelectObject,
-    SetBkMode, SetTextColor, DT_CENTER, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HFONT, HMONITOR,
-    MONITORINFO, NULL_PEN, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    SetBkMode, SetTextColor, DT_CENTER, DT_END_ELLIPSIS, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, HFONT, HMONITOR,
+    MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY, NULL_PEN, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
@@ -26,17 +27,28 @@ use crate::util::wide;
 const CLASS: &str = "BulbasaurOsd";
 const TIMER: usize = 1;
 const SHOW_MS: u32 = 1200;
+const TEXT_SHOW_MS: u32 = 3000;
 // Layout in 96-DPI pixels.
 const W: i32 = 240;
+const MAX_W: i32 = 640;
 const H: i32 = 48;
 const BOTTOM_GAP: i32 = 72;
+
+enum Content {
+    /// Brightness percent.
+    Pct(u32),
+    /// The monitor doesn't answer DDC/CI.
+    NoDdc,
+    /// Glyph and message.
+    Text(&'static str, String),
+}
 
 struct Osd {
     hwnd: HWND,
     dpi: u32,
     f_text: HFONT,
     f_glyph: HFONT,
-    pct: Option<u32>,
+    content: Content,
     dark: bool,
     accent: COLORREF,
 }
@@ -92,12 +104,16 @@ impl Osd {
             let pad = self.px(16);
             let old_font = SelectObject(mem, self.f_glyph);
             let mut gr = RECT { left: pad, top: 0, right: pad + self.px(22), bottom: h };
-            draw_text(mem, "\u{E706}", &mut gr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            let glyph = match &self.content {
+                Content::Text(g, _) => g,
+                _ => "\u{E706}",
+            };
+            draw_text(mem, glyph, &mut gr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             SelectObject(mem, self.f_text);
 
             let bar_l = gr.right + self.px(14);
-            match self.pct {
-                Some(pct) => {
+            match &self.content {
+                &Content::Pct(pct) => {
                     let num_w = self.px(34);
                     let bar_r = w - pad - num_w - self.px(10);
                     let bh = self.px(4);
@@ -119,9 +135,13 @@ impl Osd {
                     let mut nr = RECT { left: w - pad - num_w, top: 0, right: w - pad, bottom: h };
                     draw_text(mem, &pct.to_string(), &mut nr, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
                 }
-                None => {
+                Content::NoDdc => {
                     let mut tr = RECT { left: bar_l, top: 0, right: w - pad, bottom: h };
                     draw_text(mem, "No DDC/CI on this monitor", &mut tr, DT_VCENTER | DT_SINGLELINE);
+                }
+                Content::Text(_, t) => {
+                    let mut tr = RECT { left: bar_l, top: 0, right: w - pad, bottom: h };
+                    draw_text(mem, t, &mut tr, DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 }
             }
             SelectObject(mem, old_font);
@@ -213,7 +233,7 @@ fn create() -> Option<Osd> {
             dpi: 0,
             f_text: HFONT::default(),
             f_glyph: HFONT::default(),
-            pct: None,
+            content: Content::NoDdc,
             dark: false,
             accent: rgb(0, 120, 212),
         })
@@ -222,6 +242,22 @@ fn create() -> Option<Osd> {
 
 /// Show the overlay on monitor `hmon` with `pct` (None = monitor has no DDC/CI).
 pub fn show(pct: Option<u32>, hmon: isize) {
+    let content = match pct {
+        Some(p) => Content::Pct(p),
+        None => Content::NoDdc,
+    };
+    display(content, hmon, W, SHOW_MS);
+}
+
+/// Show a one-line message on the monitor of the foreground window (e.g. the game).
+pub fn show_text(glyph: &'static str, text: &str) {
+    let hmon = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY) };
+    // Rough width at 96 DPI: icon and padding plus ~7.5 px per character of 14 px Segoe UI.
+    let w = (78 + text.chars().count() as i32 * 15 / 2).clamp(W, MAX_W);
+    display(Content::Text(glyph, text.to_string()), hmon.0 as isize, w, TEXT_SHOW_MS);
+}
+
+fn display(content: Content, hmon: isize, width: i32, ms: u32) {
     OSD.with(|c| {
         let Ok(mut g) = c.try_borrow_mut() else { return };
         if g.is_none() {
@@ -237,7 +273,7 @@ pub fn show(pct: Option<u32>, hmon: isize) {
             let (mut dx, mut dy) = (96u32, 96u32);
             let _ = GetDpiForMonitor(hm, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
             o.set_dpi(dx);
-            o.pct = pct;
+            o.content = content;
             o.dark = system_dark();
             o.accent = accent();
             let b = BOOL::from(o.dark);
@@ -248,12 +284,12 @@ pub fn show(pct: Option<u32>, hmon: isize) {
                 4,
             );
             let wa = mi.rcWork;
-            let (w, h) = (o.px(W), o.px(H));
+            let (w, h) = (o.px(width), o.px(H));
             let x = wa.left + (wa.right - wa.left - w) / 2;
             let y = wa.bottom - o.px(BOTTOM_GAP) - h;
             let _ = SetWindowPos(o.hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
             let _ = windows::Win32::Graphics::Gdi::InvalidateRect(o.hwnd, None, false);
-            SetTimer(o.hwnd, TIMER, SHOW_MS, None);
+            SetTimer(o.hwnd, TIMER, ms, None);
         }
     });
 }

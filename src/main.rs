@@ -12,6 +12,7 @@ mod bench;
 mod brightness;
 mod calc;
 mod config;
+mod gameboost;
 mod hotkey;
 mod index;
 mod osd;

@@ -23,6 +23,7 @@ pub const WM_APP_REFRESH: u32 = WM_APP + 5; // index or app list changed: re-run
 pub const WM_APP_HIDE: u32 = WM_APP + 6;
 pub const WM_APP_QUIT: u32 = WM_APP + 7;
 pub const WM_APP_BRIGHTNESS: u32 = WM_APP + 8; // wparam: percent or brightness::UNSUPPORTED, lparam: HMONITOR
+pub const WM_APP_BOOST: u32 = WM_APP + 9; // game boost finished: show gameboost::take_result()
 
 #[derive(Clone)]
 pub struct AppEntry {

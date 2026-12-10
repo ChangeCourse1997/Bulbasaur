@@ -456,7 +456,7 @@ pub fn search(query: &str, gen: u64) -> Option<Vec<Hit>> {
                 let c = &syscmd::CMDS[i];
                 hits.push(Hit {
                     name: syscmd::name(c),
-                    detail: c.detail.into(),
+                    detail: syscmd::detail(c),
                     label: "Command".into(),
                     target: format!("cmd:{}", c.id),
                     path: None,

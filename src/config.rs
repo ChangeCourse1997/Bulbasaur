@@ -32,6 +32,12 @@ pub struct Config {
     pub brightness_step: u32,
     /// Full path of Code.exe for Ctrl+Shift+Enter ("" = find it automatically).
     pub vscode_path: String,
+    /// Game boost always closes these exes (if running).
+    pub game_boost_close: Vec<String>,
+    /// Game boost never closes these exes.
+    pub game_boost_keep: Vec<String>,
+    /// Game boost also closes any other app using at least this much RAM (MB).
+    pub game_boost_min_mb: u32,
     /// Scope prefixes: typing "<key> <term>" searches only inside that folder.
     pub scopes: BTreeMap<String, String>,
     /// Web shortcuts: typing "<key> <text>" opens the link with the text filled in.
@@ -83,6 +89,23 @@ impl Default for Config {
             brightness_up: "f10".into(),
             brightness_step: 5,
             vscode_path: String::new(),
+            game_boost_close: [
+                "onedrive.exe", "teams.exe", "ms-teams.exe", "msedge.exe", "chrome.exe",
+                "adobe desktop service.exe", "creative cloud.exe", "dropbox.exe",
+                "googledrivefs.exe", "skype.exe", "phoneexperiencehost.exe", "widgets.exe",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+            game_boost_keep: [
+                "steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "discord.exe",
+                "obs64.exe", "nvcontainer.exe", "nvidia app.exe", "rtkauduservice64.exe",
+                "code.exe", "bulbasaur.exe",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+            game_boost_min_mb: 400,
             scopes: default_scopes(),
             web: default_web(),
         }
@@ -131,6 +154,9 @@ const HEADER: &str = "\
 # brightness_down / brightness_up : keys that dim/brighten the monitor under the mouse (\"\" = off)
 # brightness_step   : percent per key press
 # vscode_path       : Code.exe used by Ctrl+Shift+Enter (\"\" = find it automatically)
+# game_boost_close  : exe names \"Game boost\" always closes, e.g. \"chrome.exe\"
+# game_boost_keep   : exe names it never closes (launchers, voice chat, drivers...)
+# game_boost_min_mb : it also closes any other app using at least this many MB of RAM
 # [scopes]          : type \"<key> <term>\" to search only inside that folder, e.g. \"od resume\"
 # [web]             : type \"<key> <text>\" and press Enter to open the link with the text filled in.
 #                     {} = the text as typed (URL-encoded); {slug} = lower-case letters/digits only,

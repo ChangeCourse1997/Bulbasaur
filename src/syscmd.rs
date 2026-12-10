@@ -1,5 +1,5 @@
 //! Built-in system commands: lock, sleep, restart, shut down, sign out, empty recycle bin,
-//! dark/light mode.
+//! dark/light mode, game boost.
 
 use std::ffi::c_void;
 
@@ -41,12 +41,16 @@ pub const CMDS: &[Cmd] = &[
     Cmd { id: "signout", detail: "Sign out of Windows (asks first)", glyph: "\u{E748}", words: &["sign out", "log off", "log out", "logout"] },
     Cmd { id: "emptybin", detail: "Empty the Recycle Bin", glyph: "\u{E74D}", words: &["empty recycle bin", "empty bin", "empty trash"] },
     Cmd { id: "theme", detail: "Switch Windows between dark and light mode", glyph: "\u{E793}", words: &["dark mode", "light mode", "toggle theme"] },
+    Cmd { id: "gameboost", detail: "Close background apps and free RAM for gaming (asks first)", glyph: crate::gameboost::GLYPH, words: &["game boost", "gaming mode", "boost", "end game boost"] },
 ];
 
-/// Display name; the theme command says which way it will switch.
+/// Display name; the theme and game boost commands say which way they will switch.
 pub fn name(c: &Cmd) -> String {
     if c.id == "theme" {
         return if crate::ui::system_dark() { "Switch to light mode" } else { "Switch to dark mode" }.into();
+    }
+    if c.id == "gameboost" && crate::gameboost::active() {
+        return "End game boost".into();
     }
     let n = c.words[0];
     let mut s = n[..1].to_uppercase();
@@ -54,7 +58,14 @@ pub fn name(c: &Cmd) -> String {
     s
 }
 
-fn confirm(owner: HWND, text: &str) -> bool {
+pub fn detail(c: &Cmd) -> String {
+    if c.id == "gameboost" && crate::gameboost::active() {
+        return "Reopen the apps that Game boost closed".into();
+    }
+    c.detail.into()
+}
+
+pub(crate) fn confirm(owner: HWND, text: &str) -> bool {
     let t = wide(text);
     unsafe {
         MessageBoxW(
@@ -66,14 +77,15 @@ fn confirm(owner: HWND, text: &str) -> bool {
     }
 }
 
-fn enable_shutdown_privilege() {
+/// Enable a privilege the process token already holds (e.g. shutdown).
+pub(crate) fn enable_privilege(name: PCWSTR) {
     unsafe {
         let mut tok = HANDLE::default();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut tok).is_err() {
             return;
         }
         let mut luid = LUID::default();
-        if LookupPrivilegeValueW(PCWSTR::null(), SE_SHUTDOWN_NAME, &mut luid).is_ok() {
+        if LookupPrivilegeValueW(PCWSTR::null(), name, &mut luid).is_ok() {
             let tp = TOKEN_PRIVILEGES {
                 PrivilegeCount: 1,
                 Privileges: [LUID_AND_ATTRIBUTES { Luid: luid, Attributes: SE_PRIVILEGE_ENABLED }],
@@ -85,7 +97,7 @@ fn enable_shutdown_privilege() {
 }
 
 fn exit_windows(flags: windows::Win32::System::Shutdown::EXIT_WINDOWS_FLAGS) {
-    enable_shutdown_privilege();
+    enable_privilege(SE_SHUTDOWN_NAME);
     unsafe {
         if let Err(e) = ExitWindowsEx(flags, SHTDN_REASON_FLAG_PLANNED) {
             crate::util::log(&format!("ExitWindowsEx failed: {e}"));
@@ -129,7 +141,7 @@ pub fn run(id: &str, owner: HWND) -> bool {
         match id {
             "lock" => LockWorkStation().is_ok(),
             "sleep" => {
-                enable_shutdown_privilege();
+                enable_privilege(SE_SHUTDOWN_NAME);
                 // Let the popup disappear before the screen goes dark.
                 std::thread::spawn(|| {
                     std::thread::sleep(std::time::Duration::from_millis(300));
@@ -168,6 +180,7 @@ pub fn run(id: &str, owner: HWND) -> bool {
                 set_dark(!crate::ui::system_dark());
                 true
             }
+            "gameboost" => crate::gameboost::run(owner),
             _ => false,
         }
     }

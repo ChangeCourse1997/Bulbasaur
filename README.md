@@ -90,8 +90,24 @@ Type the command name and press Enter:
 | Sign out | log off, log out |
 | Empty recycle bin | empty bin, empty trash |
 | Switch to dark/light mode | dark mode, light mode, toggle theme |
+| Game boost / End game boost | gaming mode, boost |
 
-Restart, Shut down and Sign out ask for confirmation first. Windows asks before emptying the Recycle Bin. Commands rank at the top once you've typed 4+ letters, so `res` still finds your resume before Restart.
+Restart, Shut down, Sign out and Game boost ask for confirmation first. Windows asks before emptying the Recycle Bin. Commands rank at the top once you've typed 4+ letters, so `res` still finds your resume before Restart.
+
+## Game boost
+
+**Game boost** frees memory before you play. It closes:
+
+- apps listed in `game_boost_close` (by default OneDrive, Teams, Edge, Chrome, Dropbox, Google Drive, Adobe Creative Cloud, Skype, Phone Link and Widgets), and
+- any other app using at least `game_boost_min_mb` of RAM (default 400 MB).
+
+It never closes apps in `game_boost_keep` (by default Steam, Epic, Discord, OBS, NVIDIA, Realtek audio, VS Code), Windows' own processes, Explorer, or the app in the foreground (your game). A box lists what will close and how much RAM each uses; nothing happens until you click Yes.
+
+Apps with windows are asked to close normally, so they can still ask to save; if one is still showing a window after 3 seconds, it's left open. Background-only apps and leftover helper processes are ended. The standby memory list (cached file data) is then emptied. An overlay shows the result.
+
+While a boost is active the command reads **End game boost**: it reopens the closed apps, with their original arguments, as your normal user. Packaged Store apps (e.g. the new Teams) may not reopen this way.
+
+Freeing standby memory and closing apps that run as admin need the installed admin task (`--install`).
 
 ## Windows Settings
 
@@ -131,6 +147,8 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 - `brightness_down` / `brightness_up`: brightness keys (default `"f9"` / `"f10"`; `""` turns a key off)
 - `brightness_step`: percent per key press (default `5`)
 - `vscode_path`: full path of `Code.exe` for Ctrl+Shift+Enter. Leave it `""` to find VS Code automatically.
+- `game_boost_close` / `game_boost_keep`: exe names (e.g. `"chrome.exe"`) that Game boost always closes / never closes
+- `game_boost_min_mb`: Game boost also closes any other app using at least this many MB of RAM (default `400`)
 - `[web]`: web shortcuts, `keyword = "link"`. In the link, `{slug}` becomes the text in lower case with only letters and digits (`Kai'Sa` → `kaisa`). `{}` becomes the text as typed, URL-encoded. For example `aram = "https://op.gg/lol/modes/aram-mayhem/{slug}/build"` or `yt = "https://www.youtube.com/results?search_query={}"`. If you add a `[web]` section, it replaces the built-in `aram` shortcut, so include `aram` in it if you still want it.
 
 ## Other command-line options
@@ -153,3 +171,4 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 | `src/ui.rs` | Plain Win32/GDI popup and tray icon. The window is created once and only shown or hidden. |
 | `src/shell.rs` | Launches items unelevated through Explorer, plus install/uninstall of the sign-in task. |
 | `src/rank.rs` | File-type classes and launch history (`history.json`). |
+| `src/gameboost.rs` | Game boost: picks and closes apps on a short-lived thread, purges the standby list, saves what to reopen in `gameboost.json`. |

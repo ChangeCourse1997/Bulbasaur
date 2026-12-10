@@ -770,6 +770,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             osd::show(pct, lp.0);
             LRESULT(0)
         }
+        WM_APP_BOOST => {
+            if let Some(text) = crate::gameboost::take_result() {
+                osd::show_text(crate::gameboost::GLYPH, &text);
+            }
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE => {
             brightness::invalidate();
             DefWindowProcW(hwnd, msg, wp, lp)
