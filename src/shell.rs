@@ -65,7 +65,7 @@ fn shell_exec(file: &str, args: &str) -> bool {
     }
 }
 
-/// Launch with arguments (diagnostics).
+/// Launch a program with arguments (unelevated, like `open`).
 pub fn exec(file: &str, args: &str) -> bool {
     shell_exec(file, args)
 }

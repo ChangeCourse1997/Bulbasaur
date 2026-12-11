@@ -46,7 +46,7 @@ pub fn run(args: &[String]) {
         i
     } else {
         let mut i = Index::new();
-        walk::add_walked(&mut i, "C:\\", &ex);
+        let _ = walk::add_walked(&mut i, "C:\\", &ex);
         i.compute_special();
         i
     };

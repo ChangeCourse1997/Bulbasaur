@@ -7,6 +7,7 @@ pub mod mft;
 pub mod walk;
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::config::Config;
@@ -216,6 +217,20 @@ impl Index {
     }
 
     /// Resolve an absolute path ("C:\\Users\\me") to an entry. Linear per component.
+    /// Append every entry of `other` (even deleted ones, so parent links stay valid), with its
+    /// parent links shifted to the new positions.
+    pub fn append(&mut self, other: &Index) {
+        let base = self.entries.len() as u32;
+        for (i, e) in other.entries.iter().enumerate() {
+            if e.flags & F_DEL != 0 {
+                self.deleted += 1;
+            }
+            let parent = if e.parent == NONE { NONE } else { e.parent + base };
+            self.push(other.name(i as u32), parent, e.flags, e.stamp);
+        }
+        self.gen += 1;
+    }
+
     pub fn find_path(&self, path: &str) -> Option<u32> {
         let p = path.trim().trim_end_matches('\\');
         // Roots are stored under their whole name: "C:" or a share like "\\server\share".
@@ -515,18 +530,18 @@ pub fn run_indexer(elevated: bool) {
             };
             let mft_secs = t.elapsed().as_secs_f32();
             let n = idx.live_count();
+            let build = BUILD.fetch_add(1, Ordering::Relaxed) + 1;
             sh.swap_index(idx);
             sh.indexing.store(false, std::sync::atomic::Ordering::Relaxed);
             sh.set_status(format!("{} items indexed in {:.1}s", fmt_num(n), mft_secs));
             if !extra.is_empty() {
                 // Walk extra roots (e.g. network drives) and merge them in.
                 let mut tmp = Index::new();
-                for r in &extra {
-                    walk::add_walked(&mut tmp, r, &ex);
-                }
-                merge_into_live(tmp);
+                let failed = walk_extra(&mut tmp, &extra, &ex);
+                merge_into_live(tmp, build);
                 let total = sh.index.read().unwrap().live_count();
                 sh.set_status(format!("{} items indexed", fmt_num(total)));
+                retry_extra_later(failed, build);
             }
             match mft::watch(&mut vol, &ex) {
                 mft::WatchEnd::Rebuild => {
@@ -543,12 +558,13 @@ pub fn run_indexer(elevated: bool) {
         sh.set_status("Indexing C:\\ (limited mode: not running as admin)…".into());
         let t = Instant::now();
         let mut idx = Index::new();
-        walk::add_walked(&mut idx, "C:\\", &ex);
-        for r in &extra {
-            walk::add_walked(&mut idx, r, &ex);
+        if let Err(e) = walk::add_walked(&mut idx, "C:\\", &ex) {
+            crate::util::log(&format!("Could not read C:\\: {e}"));
         }
+        let failed = walk_extra(&mut idx, &extra, &ex);
         idx.compute_special();
         let n = idx.live_count();
+        let build = BUILD.fetch_add(1, Ordering::Relaxed) + 1;
         sh.swap_index(idx);
         sh.indexing.store(false, std::sync::atomic::Ordering::Relaxed);
         sh.set_status(format!(
@@ -556,30 +572,115 @@ pub fn run_indexer(elevated: bool) {
             fmt_num(n),
             t.elapsed().as_secs_f32()
         ));
+        retry_extra_later(failed, build);
         sh.wait_rescan(Duration::from_secs(30 * 60));
     }
 }
 
-/// Append a separately built (walked) index into the live one.
-fn merge_into_live(tmp: Index) {
+/// Counts full index builds. A retry of an unreachable extra root only merges into the build
+/// it was started for; after a rebuild it stops, since the rebuild walks the roots itself.
+static BUILD: AtomicU64 = AtomicU64::new(0);
+
+/// Seconds to wait before each retry of an unreachable extra root (about 18 minutes in all).
+const RETRY_DELAYS: [u64; 6] = [15, 30, 60, 120, 300, 600];
+
+/// Walk each extra root into `idx`. Returns the roots that could not be read.
+fn walk_extra(idx: &mut Index, roots: &[String], ex: &Excluder) -> Vec<String> {
+    let mut failed = Vec::new();
+    for r in roots {
+        if let Err(e) = walk::add_walked(idx, r, ex) {
+            crate::util::log(&format!("Could not read {r}: {e} (will retry)"));
+            failed.push(r.clone());
+        }
+    }
+    failed
+}
+
+/// A network share is often not reachable yet right after sign-in (network still connecting,
+/// NAS waking up). Retry the failed roots a few times on a short-lived thread, then give up
+/// until the next rebuild. Nothing runs when every root was read.
+fn retry_extra_later(pending: Vec<String>, build: u64) {
+    if pending.is_empty() {
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("extra-retry".into()).spawn(move || {
+        let sh = shared();
+        let ex = Excluder::new(&sh.config);
+        let current = || BUILD.load(Ordering::Relaxed) == build;
+        let unreachable = retry_roots(
+            pending,
+            &RETRY_DELAYS,
+            |secs| {
+                std::thread::sleep(Duration::from_secs(secs));
+                current()
+            },
+            |idx, r| walk::add_walked(idx, r, &ex).is_ok(),
+            |tmp| {
+                if merge_into_live(tmp, build) {
+                    let total = sh.index.read().unwrap().live_count();
+                    sh.set_status(format!("{} items indexed", fmt_num(total)));
+                }
+            },
+        );
+        if !unreachable.is_empty() && current() {
+            sh.set_status(format!(
+                "Could not reach {}. Tray → Rebuild index to try again",
+                unreachable.join(", ")
+            ));
+        }
+    });
+    if let Err(e) = spawned {
+        crate::util::log(&format!("Could not start the extra-root retry: {e}"));
+    }
+}
+
+/// The retry loop, kept free of threads, sleeps and global state so tests can drive it.
+/// Before each attempt `wait(secs)` sleeps and returns false if the index was rebuilt in the
+/// meantime (then it stops: the rebuild walks the roots itself). `walk` adds one root to an
+/// index and returns whether it could be read; `merge` takes whatever an attempt found.
+/// Returns the roots that were still unreachable after the last attempt.
+fn retry_roots(
+    mut pending: Vec<String>,
+    delays: &[u64],
+    mut wait: impl FnMut(u64) -> bool,
+    mut walk: impl FnMut(&mut Index, &str) -> bool,
+    mut merge: impl FnMut(Index),
+) -> Vec<String> {
+    for &secs in delays {
+        if pending.is_empty() {
+            break;
+        }
+        if !wait(secs) {
+            return Vec::new();
+        }
+        let mut tmp = Index::new();
+        pending.retain(|r| !walk(&mut tmp, r));
+        if !tmp.entries.is_empty() {
+            merge(tmp);
+        }
+    }
+    pending
+}
+
+/// Append a separately built (walked) index into the live one, if the live index is still
+/// build number `build`. Returns whether it was merged.
+fn merge_into_live(tmp: Index, build: u64) -> bool {
     let sh = shared();
     let mut idx = sh.index.write().unwrap();
-    let base = idx.entries.len() as u32;
-    // Push every entry (even deleted ones) so parent offsets stay valid.
-    for (i, e) in tmp.entries.iter().enumerate() {
-        if e.flags & F_DEL != 0 {
-            idx.deleted += 1;
-        }
-        let name = tmp.name(i as u32).to_string();
-        let parent = if e.parent == NONE { NONE } else { e.parent + base };
-        idx.push(&name, parent, e.flags, e.stamp);
+    // Checked under the write lock: a rebuild bumps BUILD before it swaps in the new index.
+    if BUILD.load(Ordering::Relaxed) != build {
+        return false;
     }
-    idx.gen += 1;
+    idx.append(&tmp);
+    drop(idx);
+    sh.post(crate::state::WM_APP_REFRESH);
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     #[test]
     fn find_path_drive_and_share_roots() {
@@ -594,5 +695,95 @@ mod tests {
         assert_eq!(idx.find_path(r"\\home\Personal_Folder\docs"), Some(docs));
         assert_eq!(idx.find_path(r"\\HOME\personal_folder2"), None);
         assert_eq!(idx.path(docs), r"\\HOME\personal_folder\Docs");
+    }
+
+    #[test]
+    fn append_keeps_paths_and_deleted_count() {
+        let mut live = Index::new();
+        let c = live.push("C:", NONE, F_DIR | F_ROOT, 0);
+        live.push("Users", c, F_DIR, 0);
+        let mut nas = Index::new();
+        let share = nas.push(r"\\HOME\personal_folder", NONE, F_DIR | F_ROOT, 0);
+        let shows = nas.push("Shows", share, F_DIR, 0);
+        nas.push("New girl", shows, F_DIR, 0);
+        nas.push("gone.txt", shows, F_DEL, 0);
+        live.append(&nas);
+        let found = live.find_path(r"\\HOME\personal_folder\Shows\New girl").unwrap();
+        assert_eq!(live.path(found), r"\\HOME\personal_folder\Shows\New girl");
+        assert!(live.find_path(r"C:\Users").is_some());
+        assert_eq!(live.deleted, 1);
+        assert_eq!(live.live_count(), 5);
+    }
+
+    /// Fake walker for `retry_roots`: root `r` becomes readable on attempt `ok_on[r]`
+    /// (0 = never), and adds one entry when it is read.
+    fn fake_walk<'a>(
+        ok_on: &'a [(&'a str, usize)],
+        tries: &'a std::cell::RefCell<HashMap<String, usize>>,
+    ) -> impl FnMut(&mut Index, &str) -> bool + 'a {
+        move |idx, r| {
+            let mut t = tries.borrow_mut();
+            let n = t.entry(r.to_string()).or_default();
+            *n += 1;
+            let ok = ok_on.iter().any(|&(name, k)| name == r && k != 0 && *n >= k);
+            if ok {
+                idx.push(r, NONE, F_DIR | F_ROOT, 0);
+            }
+            ok
+        }
+    }
+
+    #[test]
+    fn retry_merges_a_share_once_it_becomes_reachable() {
+        let tries = Default::default();
+        let mut waits = Vec::new();
+        let mut merged = Vec::new();
+        let left = retry_roots(
+            vec![r"\\HOME\personal_folder".into()],
+            &[15, 30, 60, 120],
+            |s| {
+                waits.push(s);
+                true
+            },
+            fake_walk(&[(r"\\HOME\personal_folder", 3)], &tries),
+            |tmp| merged.push(tmp.name(0).to_string()),
+        );
+        assert!(left.is_empty());
+        assert_eq!(waits, [15, 30, 60], "stops retrying once it succeeds");
+        assert_eq!(merged, [r"\\HOME\personal_folder"]);
+    }
+
+    #[test]
+    fn retry_reports_roots_that_never_become_reachable() {
+        let tries = Default::default();
+        let mut merged = 0;
+        let left = retry_roots(
+            vec!["Z:\\".into(), r"\\HOME\personal_folder".into()],
+            &[1, 2, 3],
+            |_| true,
+            fake_walk(&[(r"\\HOME\personal_folder", 1), ("Z:\\", 0)], &tries),
+            |_| merged += 1,
+        );
+        assert_eq!(left, ["Z:\\"]);
+        assert_eq!(merged, 1, "the reachable share is merged once, not on every attempt");
+        assert_eq!(tries.borrow()["Z:\\"], 3);
+    }
+
+    #[test]
+    fn retry_stops_after_a_rebuild() {
+        let tries = Default::default();
+        let mut calls = 0;
+        let left = retry_roots(
+            vec![r"\\HOME\personal_folder".into()],
+            &[1, 2, 3],
+            |_| {
+                calls += 1;
+                calls < 2 // the index is rebuilt during the second wait
+            },
+            fake_walk(&[(r"\\HOME\personal_folder", 0)], &tries),
+            |_| panic!("nothing to merge"),
+        );
+        assert!(left.is_empty(), "the rebuild owns the roots now; no failure is reported");
+        assert_eq!(tries.borrow()[r"\\HOME\personal_folder"], 1);
     }
 }

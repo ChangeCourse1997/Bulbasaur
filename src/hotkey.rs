@@ -17,6 +17,7 @@ use crate::state::{shared, WM_APP_TOGGLE};
 pub const HOTKEY_ID: i32 = 1;
 pub const BRIGHT_DOWN_ID: i32 = 2;
 pub const BRIGHT_UP_ID: i32 = 3;
+pub const FIREFOX_ID: i32 = 4;
 
 static HOOK_MODS: AtomicU32 = AtomicU32::new(0);
 static HOOK_VK: AtomicU32 = AtomicU32::new(0);
@@ -70,6 +71,15 @@ unsafe extern "system" fn ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> 
 /// Register a secondary hotkey that repeats while held (no hook fallback).
 /// An empty spec means "disabled". Failures are only logged.
 pub fn register_repeating(hwnd: HWND, id: i32, spec: &str) {
+    register_secondary(hwnd, id, spec, HOT_KEY_MODIFIERS(0));
+}
+
+/// Like `register_repeating`, but holding the key fires only once.
+pub fn register_once(hwnd: HWND, id: i32, spec: &str) {
+    register_secondary(hwnd, id, spec, MOD_NOREPEAT);
+}
+
+fn register_secondary(hwnd: HWND, id: i32, spec: &str, extra: HOT_KEY_MODIFIERS) {
     if spec.trim().is_empty() {
         return;
     }
@@ -77,7 +87,7 @@ pub fn register_repeating(hwnd: HWND, id: i32, spec: &str) {
         crate::util::log(&format!("invalid hotkey '{spec}'"));
         return;
     };
-    if unsafe { RegisterHotKey(hwnd, id, mods, vk) }.is_err() {
+    if unsafe { RegisterHotKey(hwnd, id, mods | extra, vk) }.is_err() {
         crate::util::log(&format!("RegisterHotKey failed for '{spec}' (shortcut taken?)"));
     }
 }

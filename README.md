@@ -136,6 +136,18 @@ It talks to external monitors over DDC/CI. If the overlay says "No DDC/CI on thi
 
 F9 and F10 are taken system-wide while Bulbasaur runs, so other apps no longer receive them. Change or disable them in the settings below.
 
+## Firefox on this monitor
+
+**Ctrl+Alt+F** brings Firefox to the monitor under the mouse:
+
+- If a Firefox window is already on that monitor, it comes to the front (and is restored if minimized).
+- Otherwise your most recently used Firefox window moves there and comes to the front.
+- If no Firefox window is open on this virtual desktop, a new one opens on that monitor.
+
+A maximized window stays maximized; any other window is centred. Firefox starts as your normal user, like everything else Bulbasaur opens.
+
+Change or disable the key with `firefox_hotkey` below.
+
 ## Settings: `%LOCALAPPDATA%\Bulbasaur\config.toml`
 
 The file is created on first run. Open it from the tray icon → *Open settings folder*. Restart Bulbasaur after editing (tray → Exit, then start it again).
@@ -143,10 +155,12 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 - `hotkey`: the shortcut, e.g. `"alt+space"`, `"ctrl+space"`, `"ctrl+shift+f"`
 - `[scopes]`: add your own, e.g. `nas = '\\HOME\personal_folder'` or `proj = 'C:\Users\Admin\OneDrive\projects'`
 - `exclude_dir_names` / `exclude_paths`: folders that are never indexed
-- `extra_roots`: other drives or network shares to index by walking them, e.g. `['Z:\']` or `['\\HOME\personal_folder']`. These are not live-updated; use tray → *Rebuild index*. To search a share with a scope keyword, put the same path in both `extra_roots` and `[scopes]`.
+- `extra_roots`: other drives or network shares to index by walking them, e.g. `['Z:\']` or `['\\HOME\personal_folder']`. These are not live-updated; use tray → *Rebuild index*. A share that can't be reached during indexing (common right after sign-in, while the network connects) is retried for about 18 minutes; failures are written to `bulbasaur.log`. To search a share with a scope keyword, put the same path in both `extra_roots` and `[scopes]`.
 - `brightness_down` / `brightness_up`: brightness keys (default `"f9"` / `"f10"`; `""` turns a key off)
 - `brightness_step`: percent per key press (default `5`)
 - `vscode_path`: full path of `Code.exe` for Ctrl+Shift+Enter. Leave it `""` to find VS Code automatically.
+- `firefox_hotkey`: brings Firefox to the monitor under the mouse (default `"ctrl+alt+f"`; `""` turns it off)
+- `firefox_path`: full path of `firefox.exe`. Leave it `""` to find Firefox automatically.
 - `game_boost_close` / `game_boost_keep`: exe names (e.g. `"chrome.exe"`) that Game boost always closes / never closes
 - `game_boost_min_mb`: Game boost also closes any other app using at least this many MB of RAM (default `400`)
 - `[web]`: web shortcuts, `keyword = "link"`. In the link, `{slug}` becomes the text in lower case with only letters and digits (`Kai'Sa` → `kaisa`). `{}` becomes the text as typed, URL-encoded. For example `aram = "https://op.gg/lol/modes/aram-mayhem/{slug}/build"` or `yt = "https://www.youtube.com/results?search_query={}"`. If you add a `[web]` section, it replaces the built-in `aram` shortcut, so include `aram` in it if you still want it.
@@ -171,4 +185,5 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 | `src/ui.rs` | Plain Win32/GDI popup and tray icon. The window is created once and only shown or hidden. |
 | `src/shell.rs` | Launches items unelevated through Explorer, plus install/uninstall of the sign-in task. |
 | `src/rank.rs` | File-type classes and launch history (`history.json`). |
+| `src/firefox.rs` | Firefox hotkey: moves the most recent Firefox window to the monitor under the mouse, or launches a new one, waits for it with shell-hook messages (only until it appears, at most 15 s) and moves that. |
 | `src/gameboost.rs` | Game boost: picks and closes apps on a short-lived thread, purges the standby list, saves what to reopen in `gameboost.json`. |

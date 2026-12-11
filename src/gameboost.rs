@@ -119,7 +119,7 @@ fn fmt_bytes(b: usize) -> String {
     }
 }
 
-fn image_path(h: HANDLE) -> Option<String> {
+pub(crate) fn image_path(h: HANDLE) -> Option<String> {
     let mut buf = [0u16; 1024];
     let mut n = buf.len() as u32;
     unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut n).ok()? };

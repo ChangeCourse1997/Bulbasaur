@@ -761,6 +761,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             brightness::nudge(if wp.0 as i32 == hotkey::BRIGHT_UP_ID { step } else { -step });
             LRESULT(0)
         }
+        WM_HOTKEY if wp.0 as i32 == hotkey::FIREFOX_ID => {
+            crate::firefox::open(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == crate::firefox::TIMER => {
+            crate::firefox::stop(hwnd);
+            LRESULT(0)
+        }
         WM_HOTKEY | WM_APP_TOGGLE => {
             toggle(hwnd);
             LRESULT(0)
@@ -901,6 +909,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_DESTROY => {
             PostQuitMessage(0);
+            LRESULT(0)
+        }
+        m if m != 0 && m == crate::firefox::shell_msg() => {
+            crate::firefox::on_shell(hwnd, wp, lp);
             LRESULT(0)
         }
         m if m != 0 && m == TASKBAR_CREATED.load(Ordering::Relaxed) => {
