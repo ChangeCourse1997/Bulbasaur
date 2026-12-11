@@ -614,13 +614,14 @@ fn retry_extra_later(pending: Vec<String>, build: u64) {
                 std::thread::sleep(Duration::from_secs(secs));
                 current()
             },
-            |idx, r| walk::add_walked(idx, r, &ex).is_ok(),
+            |idx, r| walk::add_walked(idx, r, &ex).map_err(|e| e.to_string()),
             |tmp| {
                 if merge_into_live(tmp, build) {
                     let total = sh.index.read().unwrap().live_count();
                     sh.set_status(format!("{} items indexed", fmt_num(total)));
                 }
             },
+            |msg| crate::util::log(&msg),
         );
         if !unreachable.is_empty() && current() {
             sh.set_status(format!(
@@ -637,16 +638,19 @@ fn retry_extra_later(pending: Vec<String>, build: u64) {
 /// The retry loop, kept free of threads, sleeps and global state so tests can drive it.
 /// Before each attempt `wait(secs)` sleeps and returns false if the index was rebuilt in the
 /// meantime (then it stops: the rebuild walks the roots itself). `walk` adds one root to an
-/// index and returns whether it could be read; `merge` takes whatever an attempt found.
+/// index or returns why it couldn't be read; `merge` takes whatever an attempt found; `log`
+/// gets a line for every attempt, so a share that stays unreachable is visible in the log.
 /// Returns the roots that were still unreachable after the last attempt.
 fn retry_roots(
     mut pending: Vec<String>,
     delays: &[u64],
     mut wait: impl FnMut(u64) -> bool,
-    mut walk: impl FnMut(&mut Index, &str) -> bool,
+    mut walk: impl FnMut(&mut Index, &str) -> Result<(), String>,
     mut merge: impl FnMut(Index),
+    mut log: impl FnMut(String),
 ) -> Vec<String> {
-    for &secs in delays {
+    let total = delays.len();
+    for (n, &secs) in delays.iter().enumerate() {
         if pending.is_empty() {
             break;
         }
@@ -654,7 +658,16 @@ fn retry_roots(
             return Vec::new();
         }
         let mut tmp = Index::new();
-        pending.retain(|r| !walk(&mut tmp, r));
+        pending.retain(|r| match walk(&mut tmp, r) {
+            Ok(()) => {
+                log(format!("Retry {}/{total}: read {r}", n + 1));
+                false
+            }
+            Err(e) => {
+                log(format!("Retry {}/{total}: could not read {r}: {e}", n + 1));
+                true
+            }
+        });
         if !tmp.entries.is_empty() {
             merge(tmp);
         }
@@ -720,17 +733,42 @@ mod tests {
     fn fake_walk<'a>(
         ok_on: &'a [(&'a str, usize)],
         tries: &'a std::cell::RefCell<HashMap<String, usize>>,
-    ) -> impl FnMut(&mut Index, &str) -> bool + 'a {
+    ) -> impl FnMut(&mut Index, &str) -> Result<(), String> + 'a {
         move |idx, r| {
             let mut t = tries.borrow_mut();
             let n = t.entry(r.to_string()).or_default();
             *n += 1;
-            let ok = ok_on.iter().any(|&(name, k)| name == r && k != 0 && *n >= k);
-            if ok {
+            if ok_on.iter().any(|&(name, k)| name == r && k != 0 && *n >= k) {
                 idx.push(r, NONE, F_DIR | F_ROOT, 0);
+                Ok(())
+            } else {
+                Err("The user name or password is incorrect.".into())
             }
-            ok
         }
+    }
+
+    #[test]
+    fn retry_logs_every_attempt() {
+        // The NAS bug: failed retries were silent for ~18 minutes, so the log never said why
+        // the share was missing.
+        let tries = Default::default();
+        let mut lines = Vec::new();
+        retry_roots(
+            vec![r"\\HOME\personal_folder".into()],
+            &[1, 2, 3],
+            |_| true,
+            fake_walk(&[(r"\\HOME\personal_folder", 3)], &tries),
+            |_| {},
+            |m| lines.push(m),
+        );
+        assert_eq!(
+            lines,
+            [
+                r"Retry 1/3: could not read \\HOME\personal_folder: The user name or password is incorrect.",
+                r"Retry 2/3: could not read \\HOME\personal_folder: The user name or password is incorrect.",
+                r"Retry 3/3: read \\HOME\personal_folder",
+            ]
+        );
     }
 
     #[test]
@@ -747,6 +785,7 @@ mod tests {
             },
             fake_walk(&[(r"\\HOME\personal_folder", 3)], &tries),
             |tmp| merged.push(tmp.name(0).to_string()),
+            |_| {},
         );
         assert!(left.is_empty());
         assert_eq!(waits, [15, 30, 60], "stops retrying once it succeeds");
@@ -763,6 +802,7 @@ mod tests {
             |_| true,
             fake_walk(&[(r"\\HOME\personal_folder", 1), ("Z:\\", 0)], &tries),
             |_| merged += 1,
+            |_| {},
         );
         assert_eq!(left, ["Z:\\"]);
         assert_eq!(merged, 1, "the reachable share is merged once, not on every attempt");
@@ -782,6 +822,7 @@ mod tests {
             },
             fake_walk(&[(r"\\HOME\personal_folder", 0)], &tries),
             |_| panic!("nothing to merge"),
+            |_| {},
         );
         assert!(left.is_empty(), "the rebuild owns the roots now; no failure is reported");
         assert_eq!(tries.borrow()[r"\\HOME\personal_folder"], 1);

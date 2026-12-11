@@ -4,7 +4,10 @@
 use std::ffi::c_void;
 
 use rayon::prelude::*;
-use windows::core::PCWSTR;
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::NetworkManagement::WNet::{
+    WNetAddConnection2W, NETRESOURCEW, NET_CONNECT_FLAGS, RESOURCETYPE_DISK,
+};
 use windows::Win32::Storage::FileSystem::{
     FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW,
     FIND_FIRST_EX_LARGE_FETCH, WIN32_FIND_DATAW,
@@ -90,6 +93,32 @@ fn scan(dir: &str, is_root: bool, ex: &Excluder) -> windows::core::Result<Vec<No
     Ok(out)
 }
 
+/// The `\\server\share` part of a UNC root, or None for drive paths and `\\?\` / `\\.\` paths.
+fn unc_share(root: &str) -> Option<String> {
+    let rest = root.strip_prefix(r"\\")?;
+    if rest.starts_with(r"?\") || rest.starts_with(r".\") {
+        return None;
+    }
+    let mut parts = rest.split('\\').filter(|p| !p.is_empty());
+    let server = parts.next()?;
+    let share = parts.next()?;
+    Some(format!(r"\\{server}\{share}"))
+}
+
+/// Connect to `share` the way `net use \\server\share` does, so Windows signs in with the
+/// password saved in Credential Manager. An elevated process that just opens a UNC path signs
+/// in with the Windows account instead, which a NAS rejects ("The user name or password is
+/// incorrect"). The connection is not saved to the profile; it lasts until sign-out.
+fn connect_share(share: &str) -> windows::core::Result<()> {
+    let mut remote = wide(share);
+    let res = NETRESOURCEW {
+        dwType: RESOURCETYPE_DISK,
+        lpRemoteName: PWSTR(remote.as_mut_ptr()),
+        ..Default::default()
+    };
+    unsafe { WNetAddConnection2W(&res, PCWSTR::null(), PCWSTR::null(), NET_CONNECT_FLAGS(0)) }.ok()
+}
+
 /// Walk `root` (e.g. "C:\\", "Z:\\" or "\\\\server\\share") and append it to `idx` as a new
 /// root. If the root itself can't be listed (e.g. a network share that isn't reachable yet),
 /// nothing is added and the error is returned.
@@ -98,6 +127,9 @@ pub fn add_walked(idx: &mut Index, root: &str, ex: &Excluder) -> windows::core::
     if base.is_empty() {
         return Ok(());
     }
+    // Sign in to a network share first. If that fails, still try to read it (it may already be
+    // connected another way); if reading fails too, the sign-in error says why.
+    let connect_err = unc_share(&base).and_then(|s| connect_share(&s).err());
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(4)
         .start_handler(|_| unsafe {
@@ -108,7 +140,8 @@ pub fn add_walked(idx: &mut Index, root: &str, ex: &Excluder) -> windows::core::
     let nodes = match pool {
         Ok(p) => p.install(|| scan(&base, true, ex)),
         Err(_) => scan(&base, true, ex),
-    }?;
+    }
+    .map_err(|e| connect_err.unwrap_or(e))?;
     let r = idx.push(&base, NONE, F_DIR | F_ROOT | F_TIME, 0);
     // Iterative flatten (folder depth can be large).
     let mut stack: Vec<(u32, Vec<Node>)> = vec![(r, nodes)];
@@ -144,6 +177,27 @@ mod tests {
         let ex = Excluder::new(&Config::default());
         let mut idx = Index::new();
         assert!(add_walked(&mut idx, missing.to_str().unwrap(), &ex).is_err());
+        assert_eq!(idx.entries.len(), 0);
+    }
+
+    #[test]
+    fn unc_share_finds_server_and_share() {
+        // Only network shares get the explicit sign-in (the elevated-NAS bug).
+        assert_eq!(unc_share(r"\\HOME\personal_folder").as_deref(), Some(r"\\HOME\personal_folder"));
+        assert_eq!(unc_share(r"\\HOME\personal_folder\Shows").as_deref(), Some(r"\\HOME\personal_folder"));
+        assert_eq!(unc_share(r"\\HOME"), None);
+        assert_eq!(unc_share(r"C:\Users"), None);
+        assert_eq!(unc_share(r"Z:\"), None);
+        assert_eq!(unc_share(r"\\?\C:\Users"), None);
+        assert_eq!(unc_share(r"\\.\PhysicalDrive0"), None);
+    }
+
+    #[test]
+    fn unreachable_share_reports_an_error() {
+        // `.invalid` never resolves, so both the sign-in and the read fail.
+        let ex = Excluder::new(&Config::default());
+        let mut idx = Index::new();
+        assert!(add_walked(&mut idx, r"\\bulbasaur-test.invalid\share", &ex).is_err());
         assert_eq!(idx.entries.len(), 0);
     }
 
