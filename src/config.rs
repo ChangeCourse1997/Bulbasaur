@@ -46,6 +46,10 @@ pub struct Config {
     pub scopes: BTreeMap<String, String>,
     /// Web shortcuts: typing "<key> <text>" opens the link with the text filled in.
     pub web: BTreeMap<String, String>,
+    /// What was wrong with config.toml when it was loaded, shown in the tray tooltip.
+    /// Never saved to the file.
+    #[serde(skip)]
+    pub problem: Option<String>,
 }
 
 impl Default for Config {
@@ -114,6 +118,7 @@ impl Default for Config {
             game_boost_min_mb: 400,
             scopes: default_scopes(),
             web: default_web(),
+            problem: None,
         }
     }
 }
@@ -175,18 +180,24 @@ const HEADER: &str = "\
 pub fn load() -> Config {
     let path = data_dir().join("config.toml");
     let mut cfg = match std::fs::read_to_string(&path) {
-        Ok(s) => toml::from_str::<Config>(&s).unwrap_or_else(|e| {
-            crate::util::log(&format!("config.toml parse error, using defaults: {e}"));
-            Config::default()
-        }),
-        Err(_) => {
+        Ok(s) => parse(&s),
+        // Only a missing file gets the defaults written. Any other read error (wrong encoding,
+        // file locked) must not overwrite the user's settings.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let c = Config::default();
             if let Ok(body) = toml::to_string_pretty(&c) {
                 let _ = std::fs::write(&path, format!("{HEADER}{body}"));
             }
             c
         }
+        Err(e) => Config {
+            problem: Some(format!("config.toml could not be read ({e}). Using default settings")),
+            ..Config::default()
+        },
     };
+    if let Some(p) = &cfg.problem {
+        crate::util::log(p);
+    }
     for v in cfg.scopes.values_mut() {
         *v = expand_env(v);
     }
@@ -195,4 +206,81 @@ pub fn load() -> Config {
     cfg.max_results = cfg.max_results.clamp(5, 500);
     cfg.visible_rows = cfg.visible_rows.clamp(3, 20);
     cfg
+}
+
+/// Parse config.toml. A syntax error or a value of the wrong type means the defaults are used;
+/// a setting name that doesn't exist (usually a typo) is ignored. Either way `problem` says so.
+fn parse(s: &str) -> Config {
+    match toml::from_str::<Config>(s) {
+        Ok(mut c) => {
+            c.problem = unknown_keys(s)
+                .map(|k| format!("config.toml: unknown setting {k} (ignored, check the spelling)"));
+            c
+        }
+        Err(e) => {
+            let msg = e.message().lines().next().unwrap_or("").trim();
+            let line = e.span().and_then(|r| s.get(..r.start)).map(|b| b.matches('\n').count() + 1);
+            let at = line.map(|l| format!(" line {l}")).unwrap_or_default();
+            Config {
+                problem: Some(format!("config.toml{at}: {msg}. Using default settings")),
+                ..Config::default()
+            }
+        }
+    }
+}
+
+/// Top-level setting names in `s` that Config doesn't have, e.g. "extra_root".
+fn unknown_keys(s: &str) -> Option<String> {
+    let Ok(toml::Value::Table(known)) = toml::Value::try_from(Config::default()) else {
+        return None;
+    };
+    let user: toml::Table = toml::from_str(s).ok()?;
+    let bad: Vec<&str> =
+        user.keys().filter(|k| !known.contains_key(*k)).map(|k| k.as_str()).collect();
+    (!bad.is_empty()).then(|| bad.join(", "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_file_loads_without_problems() {
+        let body = toml::to_string_pretty(&Config::default()).unwrap();
+        let c = parse(&format!("{HEADER}{body}"));
+        assert_eq!(c.problem, None);
+    }
+
+    #[test]
+    fn syntax_error_names_the_line_and_uses_defaults() {
+        let c = parse("hotkey = \"ctrl+space\"\nextra_roots = ['\\\\HOME\\share'\n");
+        let p = c.problem.unwrap();
+        assert!(p.starts_with("config.toml line "), "{p}");
+        assert!(p.ends_with("Using default settings"), "{p}");
+        assert_eq!(c.hotkey, "alt+space");
+    }
+
+    #[test]
+    fn wrong_value_type_names_the_line() {
+        let c = parse("hotkey = \"ctrl+space\"\nmax_results = \"lots\"\n");
+        let p = c.problem.unwrap();
+        assert!(p.starts_with("config.toml line 2:"), "{p}");
+    }
+
+    #[test]
+    fn misspelled_setting_is_reported_and_the_rest_kept() {
+        let c = parse("hotkey = \"ctrl+space\"\nextra_root = ['Z:\\']\n");
+        assert_eq!(
+            c.problem.as_deref(),
+            Some("config.toml: unknown setting extra_root (ignored, check the spelling)")
+        );
+        assert_eq!(c.hotkey, "ctrl+space");
+        assert!(c.extra_roots.is_empty());
+    }
+
+    #[test]
+    fn user_scopes_and_web_keys_are_not_unknown() {
+        let c = parse("[scopes]\nnas = '\\\\HOME\\personal_folder'\n[web]\nyt = 'https://x/{}'\n");
+        assert_eq!(c.problem, None);
+    }
 }

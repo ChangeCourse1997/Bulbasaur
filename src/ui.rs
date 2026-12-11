@@ -434,6 +434,20 @@ fn enable_visual_styles() {
     }
 }
 
+/// Tray tooltip: a config.toml problem, if any, on its own first line (it would otherwise be
+/// hidden behind the ever-changing status), then the status.
+fn tray_tip() -> String {
+    let sh = shared();
+    tip_text(sh.config.problem.as_deref(), &sh.status())
+}
+
+fn tip_text(problem: Option<&str>, status: &str) -> String {
+    match problem {
+        Some(p) => format!("Bulbasaur ⚠ {p}\n{status}"),
+        None => format!("Bulbasaur — {status}"),
+    }
+}
+
 fn tray_data(hwnd: HWND, tip: &str) -> NOTIFYICONDATAW {
     let mut nid = NOTIFYICONDATAW {
         cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
@@ -450,7 +464,7 @@ fn tray_data(hwnd: HWND, tip: &str) -> NOTIFYICONDATAW {
 
 fn tray_add(hwnd: HWND) {
     let Some(icon) = with(|u| u.tray_icon) else { return };
-    let mut nid = tray_data(hwnd, &format!("Bulbasaur — {}", shared().status()));
+    let mut nid = tray_data(hwnd, &tray_tip());
     nid.uFlags |= NIF_ICON | NIF_MESSAGE;
     nid.uCallbackMessage = WM_APP_TRAY;
     nid.hIcon = icon;
@@ -460,7 +474,7 @@ fn tray_add(hwnd: HWND) {
 }
 
 fn tray_update(hwnd: HWND) {
-    let nid = tray_data(hwnd, &format!("Bulbasaur — {}", shared().status()));
+    let nid = tray_data(hwnd, &tray_tip());
     unsafe {
         let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
