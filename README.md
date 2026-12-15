@@ -6,6 +6,15 @@ It's a single ~1 MB executable with no runtime to install. It uses 0% CPU while 
 
 ## Install
 
+Bulbasaur is built with Rust. If you don't have Rust installed, open PowerShell and run:
+
+```powershell
+winget install Rustlang.Rustup
+winget install Microsoft.VisualStudio.2022.BuildTools --override "--quiet --wait --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 --add Microsoft.VisualStudio.Component.Windows11SDK.26100"
+```
+
+Close and reopen your terminal, then verify with `cargo --version`.
+
 ```powershell
 cargo build --release
 target\release\bulbasaur.exe --install
@@ -156,6 +165,7 @@ The file is created on first run. Open it from the tray icon → *Open settings 
 - `[scopes]`: add your own, e.g. `nas = '\\HOME\personal_folder'` or `proj = 'C:\Users\Admin\OneDrive\projects'`
 - `exclude_dir_names` / `exclude_paths`: folders that are never indexed
 - `extra_roots`: other drives or network shares to index by walking them, e.g. `['Z:\']` or `['\\HOME\personal_folder']`. These are not live-updated; use tray → *Rebuild index*. A share that can't be reached during indexing (common right after sign-in, while the network connects) is retried for about 18 minutes; failures are written to `bulbasaur.log`. To search a share with a scope keyword, put the same path in both `extra_roots` and `[scopes]`.
+  - **NAS files missing, log says "The user name or password is incorrect"?** Bulbasaur runs as admin, and Windows keeps admin sign-ins separate from normal ones, so a NAS password saved from a normal window may not be used. Open an **admin** Command Prompt (Win, type `cmd`, Ctrl+Shift+Enter) and run `cmdkey /add:HOME /user:chun /pass` (use your server and NAS user name), then `net use \\HOME\personal_folder` to check, then tray → *Rebuild index*. Redo this if the NAS password changes.
 - `brightness_down` / `brightness_up`: brightness keys (default `"f9"` / `"f10"`; `""` turns a key off)
 - `brightness_step`: percent per key press (default `5`)
 - `vscode_path`: full path of `Code.exe` for Ctrl+Shift+Enter. Leave it `""` to find VS Code automatically.

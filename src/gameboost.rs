@@ -6,15 +6,19 @@
 
 use std::collections::HashSet;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use windows::core::{s, w, PCSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, BOOL, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM, TRUE, WAIT_OBJECT_0,
-    WPARAM,
+    CloseHandle, GetLastError, BOOL, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM, LRESULT, TRUE,
+    WAIT_OBJECT_0, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, GetStockObject, SetBkColor, SetTextColor, HBRUSH, HDC,
+    WHITE_BRUSH,
 };
 use windows::Win32::Security::SE_PROF_SINGLE_PROCESS_NAME;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -24,13 +28,23 @@ use windows::Win32::System::Threading::{
     WaitForSingleObject, PROCESS_ACCESS_RIGHTS, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
+use windows::Win32::UI::Controls::BST_CHECKED;
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetForegroundWindow, GetWindow, GetWindowThreadProcessId, IsWindowVisible,
-    PostMessageW, GW_OWNER, WM_CLOSE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, EnumWindows,
+    GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindowVisible,
+    PostMessageW, RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+    ShowWindow, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, BM_GETCHECK, BM_SETCHECK,
+    CW_USEDEFAULT, GW_OWNER, GWL_USERDATA, HMENU, MSG, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE,
+    WM_CLOSE, WM_COMMAND, WM_CREATE, WM_CTLCOLORSTATIC, WM_DESTROY,
+    WM_SETFONT, WNDCLASSW,
+    WS_CAPTION, WS_CHILD, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 use crate::state::{shared, WM_APP_BOOST};
-use crate::util::{data_dir, log};
+use crate::ui;
+use crate::util::{data_dir, log, wide, pcwstr};
 
 /// Segoe Fluent Icons "Game" glyph.
 pub const GLYPH: &str = "\u{E7FC}";
@@ -40,6 +54,12 @@ const MB: usize = 1024 * 1024;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static RESULT: Mutex<Option<String>> = Mutex::new(None);
+/// PID of the window that was foreground before Bulbasaur took focus.
+static PREV_FG: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_prev_foreground(pid: u32) {
+    PREV_FG.store(pid, Ordering::Relaxed);
+}
 
 #[link(name = "kernel32")]
 extern "system" {
@@ -277,10 +297,11 @@ fn select(mut groups: Vec<Group>) -> Vec<Group> {
     unsafe {
         GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut fg_pid));
     }
+    let prev_fg = PREV_FG.load(Ordering::Relaxed);
     groups.retain_mut(|g| {
         g.listed = close.contains(&g.key);
         let system = g.procs.iter().any(|p| p.path.to_lowercase().starts_with(&windir));
-        let foreground = fg_pid != 0 && g.procs.iter().any(|p| p.pid == fg_pid);
+        let foreground = g.procs.iter().any(|p| p.pid == fg_pid || p.pid == prev_fg);
         (g.listed || g.bytes >= min)
             && !keep.contains(&g.key)
             && !system
@@ -297,27 +318,264 @@ pub fn run(owner: HWND) -> bool {
     if active() { end() } else { start(owner) }
 }
 
+const ID_OK: u16 = 1;
+const ID_CANCEL: u16 = 2;
+const ID_CHECK_BASE: u16 = 100;
+
+struct DlgState {
+    checked: Vec<bool>,
+    accepted: bool,
+    bg: HBRUSH,
+}
+
+unsafe extern "system" fn dlg_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_CREATE => {
+            let cs = &*(lp.0 as *const windows::Win32::UI::WindowsAndMessaging::CREATESTRUCTW);
+            SetWindowLongPtrW(hwnd, GWL_USERDATA, cs.lpCreateParams as isize);
+            LRESULT(0)
+        }
+        WM_COMMAND => {
+            let id = (wp.0 & 0xFFFF) as u16;
+            let state = &mut *(GetWindowLongPtrW(hwnd, GWL_USERDATA) as *mut DlgState);
+            if id == ID_OK {
+                state.accepted = true;
+                let _ = DestroyWindow(hwnd);
+            } else if id == ID_CANCEL {
+                let _ = DestroyWindow(hwnd);
+            }
+            LRESULT(0)
+        }
+        WM_CTLCOLORSTATIC => {
+            let state = &*(GetWindowLongPtrW(hwnd, GWL_USERDATA) as *const DlgState);
+            let hdc = HDC(wp.0 as _);
+            let dark = ui::system_dark();
+            let text_color = if dark { ui::rgb(243, 243, 243) } else { ui::rgb(26, 26, 26) };
+            SetTextColor(hdc, text_color);
+            SetBkColor(hdc, if dark { ui::rgb(32, 32, 32) } else { ui::rgb(250, 250, 250) });
+            LRESULT(state.bg.0 as isize)
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_DESTROY => {
+            let state = &mut *(GetWindowLongPtrW(hwnd, GWL_USERDATA) as *mut DlgState);
+            for (i, checked) in state.checked.iter_mut().enumerate() {
+                let id = ID_CHECK_BASE + i as u16;
+                if let Ok(cb) = windows::Win32::UI::WindowsAndMessaging::GetDlgItem(hwnd, id as i32) {
+                    *checked = SendMessageW(cb, BM_GETCHECK, WPARAM(0), LPARAM(0)).0 == BST_CHECKED.0 as isize;
+                }
+            }
+            windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+/// Show a dialog with one checkbox per group. Returns which groups the user kept checked,
+/// or `None` if the user cancelled.
+fn pick_dialog(owner: HWND, groups: &[Group]) -> Option<Vec<bool>> {
+    unsafe {
+        let cls_name = wide("BulbasaurBoostDlg");
+        let cls = WNDCLASSW {
+            lpfnWndProc: Some(dlg_proc),
+            hInstance: GetModuleHandleW(None).ok()?.into(),
+            hbrBackground: HBRUSH(GetStockObject(WHITE_BRUSH).0),
+            lpszClassName: pcwstr(&cls_name),
+            hCursor: windows::Win32::UI::WindowsAndMessaging::LoadCursorW(
+                None, windows::Win32::UI::WindowsAndMessaging::IDC_ARROW,
+            ).ok().unwrap_or_default(),
+            ..Default::default()
+        };
+        RegisterClassW(&cls);
+
+        let dark = ui::system_dark();
+        let bg_color = if dark { ui::rgb(32, 32, 32) } else { ui::rgb(250, 250, 250) };
+        let bg_brush = CreateSolidBrush(bg_color);
+
+        let mut state = DlgState {
+            checked: vec![true; groups.len()],
+            accepted: false,
+            bg: bg_brush,
+        };
+
+        let dpi_scale = |v: i32, dpi: u32| -> i32 { (v as i64 * dpi as i64 / 96) as i32 };
+
+        let total: usize = groups.iter().map(|g| g.bytes).sum();
+        let title = wide(&format!("Game boost \u{2014} ~{} to free", fmt_bytes(total)));
+
+        let n = groups.len().min(15);
+        let row_h_96 = 20i32;
+        let pad_96 = 8i32;
+        let btn_h_96 = 26i32;
+        let header_h_96 = 16i32;
+        let footer_h_96 = 28i32;
+        let client_h_96 = pad_96 + header_h_96 + pad_96 + (n as i32 * row_h_96) + pad_96 + btn_h_96 + pad_96 + footer_h_96;
+        let client_w_96 = 340i32;
+
+        // Create at a temporary size; we resize after getting the DPI.
+        let dlg = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            pcwstr(&cls_name),
+            pcwstr(&title),
+            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
+            CW_USEDEFAULT, CW_USEDEFAULT,
+            client_w_96, client_h_96,
+            owner,
+            None,
+            cls.hInstance,
+            Some(&mut state as *mut DlgState as *mut c_void),
+        ).ok()?;
+
+        let dpi = GetDpiForWindow(dlg);
+        let f = ui::font(-dpi_scale(13, dpi), 400, "Segoe UI");
+        let f_small = ui::font(-dpi_scale(11, dpi), 400, "Segoe UI");
+
+        // Resize with correct DPI.
+        let mut rc = windows::Win32::Foundation::RECT {
+            left: 0, top: 0,
+            right: dpi_scale(client_w_96, dpi),
+            bottom: dpi_scale(client_h_96, dpi),
+        };
+        let _ = windows::Win32::UI::WindowsAndMessaging::AdjustWindowRectEx(
+            &mut rc, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU, false, WINDOW_EX_STYLE(0),
+        );
+        let w = rc.right - rc.left;
+        let h = rc.bottom - rc.top;
+        let sx = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+            windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN,
+        );
+        let sy = windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(
+            windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN,
+        );
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
+            dlg, HWND::default(),
+            (sx - w) / 2, (sy - h) / 2, w, h,
+            windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER,
+        );
+
+        let px = |v: i32| dpi_scale(v, dpi);
+        let pad = px(pad_96);
+        let row_h = px(row_h_96);
+        let cw = px(client_w_96) - pad * 2;
+
+        // Header.
+        let header_text = wide("Uncheck apps you want to keep running:");
+        let header = CreateWindowExW(
+            WINDOW_EX_STYLE(0), w!("STATIC"), pcwstr(&header_text),
+            WS_CHILD | WS_VISIBLE,
+            pad, pad, cw, px(header_h_96),
+            dlg, None, cls.hInstance, None,
+        );
+        if let Ok(h) = header { SendMessageW(h, WM_SETFONT, WPARAM(f.0 as usize), LPARAM(0)); }
+
+        // Checkboxes.
+        let mut y = pad + px(header_h_96) + px(4);
+        for (i, g) in groups.iter().take(n).enumerate() {
+            let tag = if g.listed { "" } else { " (high mem)" };
+            let label = wide(&format!("{}   {}{}", g.name, fmt_bytes(g.bytes), tag));
+            let cb = CreateWindowExW(
+                WINDOW_EX_STYLE(0), w!("BUTTON"), pcwstr(&label),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+                pad, y, cw, row_h,
+                dlg, HMENU((ID_CHECK_BASE + i as u16) as _), cls.hInstance, None,
+            );
+            if let Ok(h) = cb {
+                SendMessageW(h, BM_SETCHECK, WPARAM(BST_CHECKED.0 as usize), LPARAM(0));
+                SendMessageW(h, WM_SETFONT, WPARAM(f.0 as usize), LPARAM(0));
+            }
+            y += row_h;
+        }
+
+        // Buttons.
+        y += pad;
+        let btn_w = px(90);
+        let btn_h = px(btn_h_96);
+        let gap = px(8);
+        let bx = px(client_w_96) - pad - btn_w * 2 - gap;
+        let ok = CreateWindowExW(
+            WINDOW_EX_STYLE(0), w!("BUTTON"), w!("Boost"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
+            bx, y, btn_w, btn_h,
+            dlg, HMENU(ID_OK as _), cls.hInstance, None,
+        );
+        if let Ok(h) = ok { SendMessageW(h, WM_SETFONT, WPARAM(f.0 as usize), LPARAM(0)); }
+        let cancel = CreateWindowExW(
+            WINDOW_EX_STYLE(0), w!("BUTTON"), w!("Cancel"),
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            bx + btn_w + gap, y, btn_w, btn_h,
+            dlg, HMENU(ID_CANCEL as _), cls.hInstance, None,
+        );
+        if let Ok(h) = cancel { SendMessageW(h, WM_SETFONT, WPARAM(f.0 as usize), LPARAM(0)); }
+
+        // Footer.
+        y += btn_h + px(4);
+        let footer_text = wide("Apps are asked to close first so they can save. Standby RAM is freed too.");
+        let footer = CreateWindowExW(
+            WINDOW_EX_STYLE(0), w!("STATIC"), pcwstr(&footer_text),
+            WS_CHILD | WS_VISIBLE,
+            pad, y, cw, px(footer_h_96),
+            dlg, None, cls.hInstance, None,
+        );
+        if let Ok(h) = footer { SendMessageW(h, WM_SETFONT, WPARAM(f_small.0 as usize), LPARAM(0)); }
+
+        // Dark title bar (Windows 10 1809+).
+        if dark {
+            windows::Win32::UI::WindowsAndMessaging::SetClassLongPtrW(
+                dlg,
+                windows::Win32::UI::WindowsAndMessaging::GCL_HBRBACKGROUND,
+                bg_brush.0 as isize,
+            );
+            let _ = windows::Win32::UI::Controls::SetWindowTheme(dlg, w!("DarkMode_Explorer"), None);
+            if let Ok(m) = GetModuleHandleW(w!("dwmapi.dll")) {
+                type DwmSet = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
+                if let Some(fp) = GetProcAddress(m, s!("DwmSetWindowAttribute")) {
+                    let fp: DwmSet = std::mem::transmute(fp);
+                    let attr: u32 = 1;
+                    fp(dlg, 20, &attr as *const u32 as *const c_void, 4);
+                }
+            }
+        }
+
+        let _ = EnableWindow(owner, false);
+        let _ = ShowWindow(dlg, SW_SHOW);
+        let _ = SetForegroundWindow(dlg);
+        if let Ok(h) = ok { let _ = SetFocus(h); }
+
+        // Modal message loop.
+        let mut msg = MSG::default();
+        while windows::Win32::UI::WindowsAndMessaging::GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if !windows::Win32::UI::WindowsAndMessaging::IsDialogMessageW(dlg, &msg).as_bool() {
+                let _ = windows::Win32::UI::WindowsAndMessaging::TranslateMessage(&msg);
+                windows::Win32::UI::WindowsAndMessaging::DispatchMessageW(&msg);
+            }
+        }
+
+        let _ = EnableWindow(owner, true);
+        let _ = SetForegroundWindow(owner);
+        let _ = DeleteObject(bg_brush);
+        let _ = DeleteObject(f);
+        let _ = DeleteObject(f_small);
+
+        if state.accepted { Some(state.checked) } else { None }
+    }
+}
+
 fn start(owner: HWND) -> bool {
     if RUNNING.load(Ordering::SeqCst) {
         return false;
     }
-    let groups = select(enum_groups());
+    let mut groups = select(enum_groups());
     if !groups.is_empty() {
-        let total: usize = groups.iter().map(|g| g.bytes).sum();
-        let mut text = format!("Close these apps to free about {} of RAM?\n\n", fmt_bytes(total));
-        const SHOWN: usize = 15;
-        for g in groups.iter().take(SHOWN) {
-            let tag = if g.listed { "" } else { "   (uses a lot of memory)" };
-            text.push_str(&format!("   {}   {}{}\n", g.name, fmt_bytes(g.bytes), tag));
-        }
-        if groups.len() > SHOWN {
-            text.push_str(&format!("   … and {} more\n", groups.len() - SHOWN));
-        }
-        text.push_str(
-            "\nApps are asked to close first, so they can still ask to save. \
-             Standby RAM is freed too.\nRun \"End game boost\" afterwards to reopen them.",
-        );
-        if !crate::syscmd::confirm(owner, &text) {
+        let checked = match pick_dialog(owner, &groups) {
+            Some(c) => c,
+            None => return false,
+        };
+        let mut i = 0;
+        groups.retain(|_| { let keep = checked.get(i).copied().unwrap_or(false); i += 1; keep });
+        if groups.is_empty() {
             return false;
         }
     }

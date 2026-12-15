@@ -551,6 +551,10 @@ fn show(hwnd: HWND) {
             return;
         };
         relayout(hwnd);
+        let fg = GetForegroundWindow();
+        let mut fg_pid = 0u32;
+        GetWindowThreadProcessId(fg, Some(&mut fg_pid));
+        crate::gameboost::set_prev_foreground(fg_pid);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(edit);
